@@ -224,6 +224,7 @@ pub(crate) fn make_executable(path: &std::path::Path) -> io::Result<()> {
 }
 
 #[cfg(not(unix))]
+#[expect(clippy::unnecessary_wraps, reason = "same signature as the Unix version, which can fail")]
 pub(crate) fn make_executable(_path: &std::path::Path) -> io::Result<()> {
     Ok(()) // Windows has no executable bit to set.
 }

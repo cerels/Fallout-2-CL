@@ -84,7 +84,7 @@ pub fn setting_row(ui: &mut egui::Ui, s: &Setting, store: &mut Store, capturing:
     let file_ok = store.file_ok(s);
     let enabled_by_dep = match &s.enabled_if {
         Some(cond) => {
-            let dep_value = cond.setting.as_deref().map(|id| store.value(id).to_string()).unwrap_or_default();
+            let dep_value = cond.setting.as_deref().map_or_default(|id| store.value(id).to_string());
             s.enabled_by(&dep_value)
         }
         None => true,

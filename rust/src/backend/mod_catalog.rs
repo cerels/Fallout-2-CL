@@ -410,7 +410,6 @@ mod tests {
     #[test]
     fn load_mod_catalog_reads_the_real_embedded_catalog() {
         let entries = load_mod_catalog();
-        assert!(!entries.is_empty());
         let npc_armor = entries.iter().find(|e| e.id == "npc-armor").expect("npc-armor entry");
         assert_eq!(npc_armor.github, Some("BGforgeNet/Fallout2_NPC_Armor".to_string()));
         assert_eq!(npc_armor.asset, "*.zip");

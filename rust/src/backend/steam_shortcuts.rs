@@ -304,7 +304,7 @@ fn add_non_steam_game_in(
 /// straight into that campaign.
 pub fn add_campaign_to_steam(campaign: &Campaign) -> Result<PathBuf, String> {
     let target = launcher_target();
-    let start_dir = target.parent().map(Path::to_path_buf).unwrap_or_default();
+    let start_dir = target.parent().map_or_default(Path::to_path_buf);
     add_non_steam_game(
         &format!("Fallout 2 Launcher — {}", campaign.name),
         &target,
@@ -534,6 +534,6 @@ mod tests {
     #[test]
     fn steam_userdata_configs_under_with_no_steam_install_is_empty() {
         let tmp = tempfile::tempdir().unwrap();
-        assert!(steam_userdata_configs_under(tmp.path()).is_empty());
+        assert_eq!(steam_userdata_configs_under(tmp.path()), Vec::<PathBuf>::new());
     }
 }

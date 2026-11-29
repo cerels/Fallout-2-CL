@@ -34,7 +34,7 @@ pub fn steam_launch_option(force_campaign: Option<&str>) -> (String, bool) {
 /// Pure formatting logic, separated from `steam_launch_option` only so tests can exercise
 /// both the Windows and non-Windows line shapes regardless of which OS is running them.
 fn format_launch_option(target: &Path, force_campaign: Option<&str>, windows: bool) -> (String, bool) {
-    let args = force_campaign.map(|c| format!(" --campaign={c}")).unwrap_or_default();
+    let args = force_campaign.map_or_default(|c| format!(" --campaign={c}"));
     let target = target.display();
     if windows {
         (format!("\"{target}\"{args} %command%"), false)
