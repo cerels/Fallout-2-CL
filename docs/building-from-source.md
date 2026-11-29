@@ -84,6 +84,9 @@ subfolders, why RPU isn't a regular mod, why settings sync across campaigns, etc
 
 ## Releasing
 
-Pushing a tag matching `vX.Y.Z` (after bumping the version in `rust/Cargo.toml` to match) runs
-[build.yml](../.github/workflows/build.yml), which builds native binaries for Linux, Windows and
-macOS and attaches them to a GitHub Release.
+Releases are automatic. Every push to `main` that touches `rust/` runs
+[auto-release.yml](../.github/workflows/auto-release.yml), which sets the version in
+`rust/Cargo.toml` and `Cargo.lock` to today's UTC date (`YYYY.M.D`, with `-2`, `-3`, ... added for
+later releases the same day), commits it as `chore: release vX`, tags it, and then runs
+[build.yml](../.github/workflows/build.yml). That builds native binaries for Linux, Windows and
+macOS and attaches them to a GitHub Release. Don't bump the version or push tags by hand.
