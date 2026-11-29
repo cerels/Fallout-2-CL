@@ -160,6 +160,9 @@ pub struct App {
     pub(crate) needs_reload: bool,
     pub(crate) pending_confirm: Option<PendingConfirm>,
     pub(crate) error_dialog: Option<(String, String)>,
+    /// Whether the current `error_dialog` has been written to the diagnostics log yet - every
+    /// dialog is logged once, whichever page raised it.
+    error_dialog_logged: bool,
     pub(crate) info_dialog: Option<(String, String)>,
     want_close: bool,
     launch_result: LaunchSlot,
@@ -208,6 +211,7 @@ impl App {
             needs_reload: false,
             pending_confirm: None,
             error_dialog: None,
+            error_dialog_logged: false,
             info_dialog: None,
             want_close: false,
             launch_result,
@@ -287,6 +291,9 @@ impl App {
     pub(crate) fn switch_campaign(&mut self, ctx: &egui::Context, campaign: &'static Campaign) {
         self.save_all_best_effort();
         activate(&self.paths, campaign);
+        log::info(format_args!("switched campaign to {} ({})", campaign.name, campaign.id));
+        log::set_fact("campaign", campaign.id);
+        log::set_fact("game folder", self.paths.game_dir().display().to_string());
         if let Ok(mut prefs) = launcher_prefs(&self.paths) {
             let _ = save_last_campaign_id(&mut prefs, campaign.id);
         }
@@ -378,6 +385,7 @@ impl App {
             }
             return;
         }
+        log::info(format_args!("play pressed: mode {}, slot {:?}", self.play.mode, self.play.slot));
         *self.launch_result.borrow_mut() = Some(LaunchRequest { mode: self.play.mode.clone(), slot: self.play.slot });
         self.want_close = true;
     }
@@ -757,6 +765,10 @@ impl App {
 
     fn draw_modals(&mut self, ctx: &egui::Context) {
         if let Some((title, message)) = self.error_dialog.clone() {
+            if !self.error_dialog_logged {
+                self.error_dialog_logged = true;
+                log::error(format_args!("error shown to the player: {title}: {message}"));
+            }
             let mut open = true;
             egui::Modal::new(egui::Id::unique("error_dialog")).show(ctx, |ui| {
                 ui.set_max_width(420.0);
@@ -770,6 +782,7 @@ impl App {
             });
             if !open {
                 self.error_dialog = None;
+                self.error_dialog_logged = false;
             }
             return;
         }

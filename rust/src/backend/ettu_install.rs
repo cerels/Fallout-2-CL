@@ -265,6 +265,13 @@ pub fn extract_fallout1_data(paths: &Paths, master_dat: &Path) -> Result<(), Str
         // scanning. The timeout is only a backstop against a truly hung extractor.
         Duration::from_mins(30),
     )?;
+    super::log::info(format_args!(
+        "{} finished (success: {})\nstdout:\n{}\nstderr:\n{}",
+        script.display(),
+        output.success,
+        output.stdout.trim_end(),
+        output.stderr.trim_end()
+    ));
     if !output.success {
         let message = [&output.stdout, &output.stderr]
             .into_iter()

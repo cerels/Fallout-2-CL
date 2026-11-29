@@ -5,6 +5,7 @@ use std::path::Path;
 use std::process::Command;
 
 use super::ini_file::IniFile;
+use super::log;
 use super::paths::Paths;
 use super::saves::read_saves;
 
@@ -31,9 +32,18 @@ pub fn game_args(paths: &Paths, mode: &str, slot: Option<u32>) -> Vec<String> {
 /// Python's `os.execv`): this process becomes the game, nothing of this launcher survives
 /// to return to. Not unit-tested here for exactly that reason - calling it from a test would
 /// replace the test runner itself with whatever "binary" the test pointed at.
+///
+/// Logs what it starts, and why it couldn't, so a "the game won't start" bug report shows the
+/// exact command line (see `backend::log`).
 pub fn exec_game(paths: &Paths, args: &[String]) -> io::Result<()> {
-    std::env::set_current_dir(paths.game_dir())?;
-    run(&paths.game_bin(), args)
+    let bin = paths.game_bin();
+    let shown_args = if args.is_empty() { "(no arguments)".to_string() } else { args.join(" ") };
+    log::info(format_args!("starting the game: {} {shown_args} (in {})", bin.display(), paths.game_dir().display()));
+    let result = std::env::set_current_dir(paths.game_dir()).and_then(|()| run(&bin, args));
+    if let Err(e) = &result {
+        log::error(format_args!("couldn't start the game ({}): {e}", bin.display()));
+    }
+    result
 }
 
 #[cfg(unix)]
@@ -48,6 +58,7 @@ fn run(binary: &Path, args: &[String]) -> io::Result<()> {
     // Windows has no process-replacement syscall; spawn-and-exit is what Python's own
     // os.execv falls back to there too.
     let status = Command::new(binary).args(args).status()?;
+    log::info(format_args!("the game exited: {status}"));
     std::process::exit(status.code().unwrap_or(1));
 }
 

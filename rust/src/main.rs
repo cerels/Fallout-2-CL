@@ -21,6 +21,7 @@ use backend::campaigns::{
 };
 use backend::ini_file::IniFile;
 use backend::launch::{exec_game, game_args, launcher_prefs};
+use backend::log;
 use backend::paths::Paths;
 
 /// Pre-cropped, background-removed Vault Boy-on-a-nuke art, baked in as raw RGBA at build
@@ -34,6 +35,11 @@ fn main() -> eframe::Result {
     let paths = Paths::from_current_exe();
     let argv: Vec<String> = std::env::args().collect();
 
+    // Diagnostics (docs/adr/0014-on-demand-diagnostics-log.md): always kept in memory, written
+    // to disk only with `--log` (below, once the campaign is known) or on a crash.
+    log::start_session(&argv, paths.launcher_dir());
+    log::install_panic_hook(paths.launcher_dir().to_path_buf());
+
     let mut prefs = launcher_prefs(&paths).unwrap_or_else(|_| {
         // `launcher_prefs` only fails if the file exists but becomes unreadable between the
         // `is_file()` check and the read (a race) - treat that the same as "no prefs yet".
@@ -44,6 +50,16 @@ fn main() -> eframe::Result {
     let campaign_id = forced_id.clone().unwrap_or_else(|| load_last_campaign_id(&prefs));
     let campaign = by_id(&campaign_id).unwrap_or_else(|| by_id(DEFAULT_ID).expect("DEFAULT_ID is registered"));
     activate(&paths, campaign);
+    log::set_fact("campaign", campaign.id);
+    log::set_fact("game folder", paths.game_dir().display().to_string());
+    // Only now, so the file's header already has the campaign facts above.
+    if argv.iter().any(|a| a == "--log") {
+        match log::enable_file(paths.launcher_dir()) {
+            Ok(path) => log::info(format_args!("--log: writing this session to {}", path.display())),
+            Err(e) => log::warning(format_args!("--log: {e}")),
+        }
+    }
+    log::info(format_args!("active campaign: {} ({})", campaign.name, campaign.id));
     if forced_id.is_none() {
         let _ = save_last_campaign_id(&mut prefs, campaign.id);
     }
@@ -57,6 +73,7 @@ fn main() -> eframe::Result {
     }
 
     if !show {
+        log::info(format_args!("launcher window skipped, starting the game directly"));
         let mode = prefs.get("launcher", "on_start").unwrap_or_else(|| "continue".to_string());
         let _ = exec_game(&paths, &game_args(&paths, &mode, None));
         return Ok(());
@@ -84,7 +101,13 @@ fn main() -> eframe::Result {
             egui_extras::install_image_loaders(&cc.egui_ctx);
             Ok(Box::new(gui::App::new(paths_for_app, launch_result_for_app)))
         }),
-    )?;
+    )
+    .inspect_err(|e| {
+        // No window means no "Save log" button, and on Windows no console either - leave the
+        // crash file behind so there's still something to attach to a report.
+        log::error(format_args!("couldn't open the launcher window: {e}"));
+        log::write_crash_file(paths.launcher_dir());
+    })?;
 
     if let Some(gui::LaunchRequest { mode, slot }) = launch_result.borrow_mut().take() {
         let _ = exec_game(&paths, &game_args(&paths, &mode, slot));
