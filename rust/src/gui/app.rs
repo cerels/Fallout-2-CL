@@ -8,16 +8,16 @@ use std::rc::Rc;
 
 use eframe::egui;
 
-use crate::backend::campaigns::{activate, active_campaign, by_id, save_last_campaign_id, Campaign, CAMPAIGNS};
+use crate::backend::campaigns::{CAMPAIGNS, Campaign, activate, active_campaign, by_id, save_last_campaign_id};
 use crate::backend::ce_install::{install_ce, needs_ce_install};
 use crate::backend::launch::launcher_prefs;
 use crate::backend::log;
-use crate::backend::mod_catalog::{load_mod_catalog, CatalogEntry};
+use crate::backend::mod_catalog::{CatalogEntry, load_mod_catalog};
 use crate::backend::paths::SharedPaths;
 use crate::backend::rpu_install::delete_rpu;
-use crate::backend::schema::{load_catalog, Catalog};
+use crate::backend::schema::{Catalog, load_catalog};
 
-use super::jobs::{fresh_paths, JobOutcome, Jobs};
+use super::jobs::{JobOutcome, Jobs, fresh_paths};
 use super::pages;
 use super::pages::mods::ModsPage;
 use super::pages::play::PlayPage;
@@ -334,8 +334,11 @@ impl App {
             (label, install_needed, subtitle)
         } else {
             let install_needed = !self.campaign.is_installed(&self.paths);
-            let subtitle =
-                if install_needed { "Not installed \u{2014} use the Campaigns page".to_string() } else { headline(self.campaign.name) };
+            let subtitle = if install_needed {
+                "Not installed \u{2014} use the Campaigns page".to_string()
+            } else {
+                headline(self.campaign.name)
+            };
             let label = if install_needed { "Go to Campaigns".to_string() } else { self.play.play_label() };
             (label, install_needed, subtitle)
         }
@@ -347,10 +350,11 @@ impl App {
             return;
         }
         if self.dirty_count() > 0
-            && let Err(e) = self.save_all() {
-                self.error_dialog = Some(("Couldn't save settings".to_string(), super::errors::friendly(&e)));
-                return;
-            }
+            && let Err(e) = self.save_all()
+        {
+            self.error_dialog = Some(("Couldn't save settings".to_string(), super::errors::friendly(&e)));
+            return;
+        }
         if self.campaign.id == "ce" && needs_ce_install(&self.paths) {
             self.pending_confirm = Some(PendingConfirm {
                 title: "Install Fallout 2 CE".to_string(),
@@ -424,7 +428,8 @@ impl App {
                 self.job_stages.remove(id);
                 if let Err(e) = result {
                     let name = by_id(id).map_or(id, |c| c.name);
-                    self.error_dialog = Some(("Install failed".to_string(), format!("{name}: {}", super::errors::friendly(&e))));
+                    self.error_dialog =
+                        Some(("Install failed".to_string(), format!("{name}: {}", super::errors::friendly(&e))));
                 }
             }
             JobOutcome::Fallout1Extract(result) => {
@@ -446,8 +451,10 @@ impl App {
                 match result {
                     Ok(()) => self.needs_reload = true,
                     Err(e) => {
-                        self.error_dialog =
-                            Some(("Install failed".to_string(), format!("Restoration Project: {}", super::errors::friendly(&e))));
+                        self.error_dialog = Some((
+                            "Install failed".to_string(),
+                            format!("Restoration Project: {}", super::errors::friendly(&e)),
+                        ));
                     }
                 }
             }
@@ -456,7 +463,9 @@ impl App {
                 self.job_stages.remove("rpu");
                 match version {
                     Some(v) => self.rpu_pending_update = Some(v),
-                    None => self.info_dialog = Some(("Restoration Project".to_string(), "Already up to date.".to_string())),
+                    None => {
+                        self.info_dialog = Some(("Restoration Project".to_string(), "Already up to date.".to_string()));
+                    }
                 }
             }
             JobOutcome::CampaignUpdateCheck(id, version) => {
@@ -532,7 +541,8 @@ impl App {
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if let Some(version) = &self.launcher_update {
-                            let text = theme::mono_bold(format!("\u{2191} UPDATE AVAILABLE ({version})")).color(theme::AMBER);
+                            let text =
+                                theme::mono_bold(format!("\u{2191} UPDATE AVAILABLE ({version})")).color(theme::AMBER);
                             if ui.button(text).on_hover_text("Open the releases page").clicked() {
                                 super::open::open(crate::backend::self_update::RELEASES_URL);
                             }
@@ -556,7 +566,10 @@ impl App {
                 self.draw_campaign_switcher(ui);
                 ui.add_space(8.0);
                 ui.add(
-                    egui::TextEdit::singleline(&mut self.search).hint_text("> search\u{2026}").font(egui::TextStyle::Monospace).desired_width(f32::INFINITY),
+                    egui::TextEdit::singleline(&mut self.search)
+                        .hint_text("> search\u{2026}")
+                        .font(egui::TextStyle::Monospace)
+                        .desired_width(f32::INFINITY),
                 );
                 ui.add_space(6.0);
                 egui::ScrollArea::vertical().show(ui, |ui| {
@@ -566,11 +579,15 @@ impl App {
                         let tier = self.nav[i].tier();
                         if shown_tier.as_ref() != Some(&tier) && tier != NavTier::Primary {
                             ui.add_space(10.0);
-                            ui.label(theme::mono(match tier {
-                                NavTier::Config => "CONFIG",
-                                NavTier::Util => "UTIL",
-                                NavTier::Primary => unreachable!(),
-                            }).color(theme::MUTED).small());
+                            ui.label(
+                                theme::mono(match tier {
+                                    NavTier::Config => "CONFIG",
+                                    NavTier::Util => "UTIL",
+                                    NavTier::Primary => unreachable!(),
+                                })
+                                .color(theme::MUTED)
+                                .small(),
+                            );
                             ui.separator();
                         }
                         shown_tier = Some(tier);
@@ -585,16 +602,13 @@ impl App {
                                     .iter()
                                     .find(|p| &p.name == name)
                                     .map_or(0, |p| pages::settings::count_matches(&p.groups, &search));
-                                if search.is_empty() {
-                                    name.clone()
-                                } else {
-                                    format!("{name}  ({hits})")
-                                }
+                                if search.is_empty() { name.clone() } else { format!("{name}  ({hits})") }
                             }
                             other => other.label().to_string(),
                         };
                         let label = base_label.to_uppercase();
-                        let text = if needs_attention { theme::mono(label).color(theme::AMBER) } else { theme::mono(label) };
+                        let text =
+                            if needs_attention { theme::mono(label).color(theme::AMBER) } else { theme::mono(label) };
                         let hits_zero = matches!(&self.nav[i], NavEntry::Settings(name) if {
                             let hits = self.store.catalog.pages.iter().find(|p| &p.name == name)
                                 .map_or(0, |p| pages::settings::count_matches(&p.groups, &search));
@@ -609,7 +623,11 @@ impl App {
                     }
                 });
             });
-        egui::Panel::left("nav_accent_rule").resizable(false).exact_size(2.0).frame(egui::Frame::default().fill(accent)).show(ui, |_ui| {});
+        egui::Panel::left("nav_accent_rule")
+            .resizable(false)
+            .exact_size(2.0)
+            .frame(egui::Frame::default().fill(accent))
+            .show(ui, |_ui| {});
     }
 
     /// Experimental: a faint wash of the active campaign's cover art behind the whole nav
@@ -646,7 +664,11 @@ impl App {
             ui.menu_button(theme::mono(format!("{} \u{25be}", campaign.name.to_uppercase())), |ui| {
                 for c in CAMPAIGNS {
                     let installed = c.is_installed(&self.paths);
-                    let text = if installed { format!("[{}] {}", c.badge, c.name) } else { format!("[{}] {} (not installed)", c.badge, c.name) };
+                    let text = if installed {
+                        format!("[{}] {}", c.badge, c.name)
+                    } else {
+                        format!("[{}] {} (not installed)", c.badge, c.name)
+                    };
                     let enabled = installed && c.id != self.campaign.id;
                     ui.add_enabled_ui(enabled, |ui| {
                         if ui.button(theme::mono(text)).clicked() {
@@ -664,18 +686,19 @@ impl App {
             });
         });
         let (_, install_needed, subtitle) = self.play_status();
-        ui.label(
-            egui::RichText::new(subtitle).small().color(if install_needed { theme::DANGER } else { theme::MUTED }),
-        );
+        ui.label(egui::RichText::new(subtitle).small().color(if install_needed {
+            theme::DANGER
+        } else {
+            theme::MUTED
+        }));
     }
 
     /// Isolated, single-purpose: nothing competes with LAUNCH for attention here - see
     /// `docs/terminal-ui-blueprint.md` \u{a7}2/\u{a7}4.
     fn draw_bottom_bar(&mut self, ui: &mut egui::Ui) {
-        egui::Panel::bottom("action_bar")
-            .exact_size(96.0)
-            .frame(egui::Frame::default().fill(theme::bg_panel()))
-            .show(ui, |ui| {
+        egui::Panel::bottom("action_bar").exact_size(96.0).frame(egui::Frame::default().fill(theme::bg_panel())).show(
+            ui,
+            |ui| {
                 let (label, install_needed, _) = self.play_status();
                 let accent = theme::accent(ui);
                 let busy = self.ce_installing;
@@ -686,7 +709,8 @@ impl App {
                     .horizontal(|ui| {
                         let pad = ((ui.available_width() - size.x) / 2.0).max(0.0);
                         ui.add_space(pad);
-                        let button = theme::primary_button(egui::RichText::new(label).size(18.0), install_needed, accent);
+                        let button =
+                            theme::primary_button(egui::RichText::new(label).size(18.0), install_needed, accent);
                         ui.add_enabled_ui(!busy, |ui| ui.add_sized(size, button)).inner.clicked()
                     })
                     .inner;
@@ -695,7 +719,8 @@ impl App {
                 if clicked {
                     self.on_play_or_install_clicked(install_needed);
                 }
-            });
+            },
+        );
     }
 
     fn draw_current_page(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
@@ -717,7 +742,14 @@ impl App {
                 if let Some(page) = self.store.catalog.pages.iter().find(|p| p.name == name).cloned() {
                     ui.label(theme::bold(&page.name).size(17.0).color(theme::STRONG_TEXT));
                     ui.add_space(8.0);
-                    pages::settings::show(ui, &mut self.store, &page.groups, &page.intro, &mut self.capturing_key, &search);
+                    pages::settings::show(
+                        ui,
+                        &mut self.store,
+                        &page.groups,
+                        &page.intro,
+                        &mut self.capturing_key,
+                        &search,
+                    );
                 }
             }
         }

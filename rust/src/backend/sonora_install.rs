@@ -16,7 +16,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use super::campaigns::{by_id, Campaign};
+use super::campaigns::{Campaign, by_id};
 use super::http::has_zip_extension;
 use super::paths::Paths;
 
@@ -54,10 +54,7 @@ fn state_path(paths: &Paths) -> PathBuf {
 }
 
 pub fn load_sonora_state(paths: &Paths) -> BTreeMap<String, String> {
-    std::fs::read_to_string(state_path(paths))
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+    std::fs::read_to_string(state_path(paths)).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
 }
 
 pub fn save_sonora_state(paths: &Paths, state: &BTreeMap<String, String>) -> io::Result<()> {
@@ -122,9 +119,11 @@ fn extract_sonora_release(archive_bytes: &[u8], paths: &Paths, root: &Path) -> R
     for i in 0..zip.len() {
         let name = zip.by_index(i).map_err(|e| e.to_string())?.name().to_string();
         if let Some(first) = name.split('/').next()
-            && !first.is_empty() && !SKIP_TOP_DIRS.contains(&first) {
-                top_level.insert(first.to_string());
-            }
+            && !first.is_empty()
+            && !SKIP_TOP_DIRS.contains(&first)
+        {
+            top_level.insert(first.to_string());
+        }
     }
     if top_level.len() != 1 {
         let mut found: Vec<&String> = top_level.iter().collect();

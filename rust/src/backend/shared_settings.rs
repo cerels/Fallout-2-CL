@@ -24,10 +24,11 @@ fn read_value(f: &IniFile, s: &Setting) -> Option<String> {
 fn write_value(f: &mut IniFile, s: &Setting, value: &str) {
     if s.kind == "resolution" {
         if let Some((kx, ky)) = s.key.split_once('|')
-            && let Some((x, y)) = value.to_lowercase().split_once('x') {
-                f.set(&s.section, kx, x);
-                f.set(&s.section, ky, y);
-            }
+            && let Some((x, y)) = value.to_lowercase().split_once('x')
+        {
+            f.set(&s.section, kx, x);
+            f.set(&s.section, ky, y);
+        }
     } else {
         f.set(&s.section, &s.key, value);
     }

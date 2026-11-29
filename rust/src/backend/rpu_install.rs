@@ -53,10 +53,7 @@ fn rpu_state_path(paths: &Paths) -> PathBuf {
 /// The version last installed, for update checks - not needed for detection, which just
 /// checks `mod_installed("rpu.dat")` directly.
 pub fn load_rpu_state(paths: &Paths) -> BTreeMap<String, String> {
-    std::fs::read_to_string(rpu_state_path(paths))
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+    std::fs::read_to_string(rpu_state_path(paths)).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
 }
 
 pub fn save_rpu_state(paths: &Paths, state: &BTreeMap<String, String>) -> io::Result<()> {
@@ -241,8 +238,11 @@ pub fn install_rpu(paths: &Paths, on_stage: &dyn Fn(&str)) -> Result<(), String>
     // is, by elimination, a companion mod (NPC Armor, Party Orders, Unofficial Patch) - see
     // `docs/adr/0007-rpu-companion-attribution-manifest.md` for why this is recorded rather
     // than hardcoded.
-    let known: HashSet<String> =
-        OPTIONAL_DAT_FILES.iter().map(|s| s.to_lowercase()).chain(["rpu.dat".to_string(), "rpu.ini".to_string()]).collect();
+    let known: HashSet<String> = OPTIONAL_DAT_FILES
+        .iter()
+        .map(|s| s.to_lowercase())
+        .chain(["rpu.dat".to_string(), "rpu.ini".to_string()])
+        .collect();
     let companions: Vec<String> = mods_files.into_iter().filter(|f| !known.contains(&f.to_lowercase())).collect();
 
     let mut state = BTreeMap::new();

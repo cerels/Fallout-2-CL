@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use super::dat::DatCache;
-use super::paths::{Paths, PREVIEW_PIXELS};
+use super::paths::{PREVIEW_PIXELS, Paths};
 
 const LOCATIONS: &[(&str, &str)] = &[
     ("ARTEMPLE", "Temple of Trials"),
@@ -32,8 +32,7 @@ const LOCATIONS: &[(&str, &str)] = &[
     ("EPA", "EPA"),
 ];
 
-const MONTHS: [&str; 12] =
-    ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct SaveGame {
@@ -55,11 +54,7 @@ pub fn friendly_location(map_name: &str) -> String {
             return label.to_string();
         }
     }
-    if map_name.is_empty() {
-        "Unknown".to_string()
-    } else {
-        title_case(map_name)
-    }
+    if map_name.is_empty() { "Unknown".to_string() } else { title_case(map_name) }
 }
 
 pub fn read_saves(paths: &Paths) -> Vec<SaveGame> {
@@ -85,11 +80,7 @@ pub fn read_saves(paths: &Paths) -> Vec<SaveGame> {
 
 fn slot_number(dir_name: &str) -> Option<u32> {
     let digits = dir_name.to_lowercase().strip_prefix("slot")?.to_string();
-    if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
-        digits.parse().ok()
-    } else {
-        None
-    }
+    if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) { digits.parse().ok() } else { None }
 }
 
 fn find_save_dat(dir: &Path) -> Option<PathBuf> {

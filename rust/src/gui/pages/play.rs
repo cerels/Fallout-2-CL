@@ -8,8 +8,8 @@ use std::path::PathBuf;
 use eframe::egui;
 
 use crate::backend::dat::DatCache;
-use crate::backend::paths::{SharedPaths, PREVIEW_H, PREVIEW_PIXELS, PREVIEW_W};
-use crate::backend::saves::{load_palette, read_saves, SaveGame};
+use crate::backend::paths::{PREVIEW_H, PREVIEW_PIXELS, PREVIEW_W, SharedPaths};
+use crate::backend::saves::{SaveGame, load_palette, read_saves};
 use crate::gui::theme;
 use crate::gui::widgets::card;
 
@@ -82,10 +82,11 @@ impl PlayPage {
             ui.horizontal(|ui| {
                 let selected = self.selected().cloned();
                 if let Some(save) = &selected
-                    && let Some(tex) = self.texture_for(ctx, save) {
-                        let size = egui::vec2(PREVIEW_SIZE.x * 1.4, PREVIEW_SIZE.y * 1.4);
-                        ui.add(egui::Image::new(&tex).fit_to_exact_size(size));
-                    }
+                    && let Some(tex) = self.texture_for(ctx, save)
+                {
+                    let size = egui::vec2(PREVIEW_SIZE.x * 1.4, PREVIEW_SIZE.y * 1.4);
+                    ui.add(egui::Image::new(&tex).fit_to_exact_size(size));
+                }
                 ui.vertical(|ui| {
                     if let Some(save) = &selected {
                         ui.label(theme::bold(&save.name).size(16.0).color(theme::STRONG_TEXT));
@@ -171,7 +172,8 @@ fn save_card(
     selected: bool,
 ) -> egui::Response {
     let width = PREVIEW_SIZE.x + 24.0;
-    let fill = if selected { egui::Color32::from_rgb(0x17, 0x26, 0x1a) } else { egui::Color32::from_rgb(0x0f, 0x17, 0x11) };
+    let fill =
+        if selected { egui::Color32::from_rgb(0x17, 0x26, 0x1a) } else { egui::Color32::from_rgb(0x0f, 0x17, 0x11) };
     let stroke_color = if selected { theme::accent(ui) } else { egui::Color32::from_rgb(0x1f, 0x33, 0x24) };
 
     let frame = egui::Frame::default()
@@ -186,8 +188,7 @@ fn save_card(
             if let Some(tex) = texture {
                 ui.add(egui::Image::new(tex).fit_to_exact_size(PREVIEW_SIZE));
             } else {
-                let (rect, _) =
-                    ui.allocate_exact_size(PREVIEW_SIZE, egui::Sense::hover());
+                let (rect, _) = ui.allocate_exact_size(PREVIEW_SIZE, egui::Sense::hover());
                 ui.painter().rect_filled(rect, 4.0, egui::Color32::from_rgb(0x0a, 0x0f, 0x0b));
             }
             ui.label(theme::bold(format!("{}  \u{b7} slot {}", save.name, save.slot)).color(theme::STRONG_TEXT));

@@ -9,7 +9,12 @@ use eframe::egui;
 /// DIK code for a plain key, or `None` for keys this binder doesn't support capturing
 /// (numpad-specific keys, media keys, ...) - matches the DIK table in `backend::keys`.
 pub fn egui_key_to_dik(key: egui::Key) -> Option<i32> {
-    use egui::Key::{Escape, Num1, Num2, Num3, Num4, Num5, Num6, Num7, Num8, Num9, Num0, Minus, Equals, Backspace, Tab, Q, W, E, R, T, Y, U, I, O, P, OpenBracket, CloseBracket, Enter, A, S, D, F, G, H, J, K, L, Semicolon, Quote, Backtick, Backslash, Z, X, C, V, B, N, M, Comma, Period, Slash, Space, F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12, Home, ArrowUp, PageUp, ArrowLeft, ArrowRight, End, ArrowDown, PageDown, Insert, Delete};
+    use egui::Key::{
+        A, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, B, Backslash, Backspace, Backtick, C, CloseBracket, Comma, D,
+        Delete, E, End, Enter, Equals, Escape, F, F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12, G, H, Home, I,
+        Insert, J, K, L, M, Minus, N, Num0, Num1, Num2, Num3, Num4, Num5, Num6, Num7, Num8, Num9, O, OpenBracket, P,
+        PageDown, PageUp, Period, Q, Quote, R, S, Semicolon, Slash, Space, T, Tab, U, V, W, X, Y, Z,
+    };
     Some(match key {
         Escape => 1,
         Num1 => 2,

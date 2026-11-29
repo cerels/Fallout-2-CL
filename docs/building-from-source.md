@@ -50,6 +50,23 @@ The backend (campaign/installer logic, the TOML schema engine, save-thumbnail pa
 shortcut writing) is covered module-by-module and has no GUI dependency, so it's fast and runs
 headless. [.github/workflows/ci.yml](../.github/workflows/ci.yml) runs this on every push/PR.
 
+## Lints and formatting
+
+CI also fails on any Clippy warning or formatting difference. Run these before pushing:
+
+```sh
+cargo fmt --manifest-path rust/Cargo.toml
+```
+
+```sh
+cargo clippy --manifest-path rust/Cargo.toml --all-targets -- -D warnings
+```
+
+The lint set (Clippy's `all` + `pedantic` groups and a few stricter ones) is configured in
+`rust/Cargo.toml`'s `[lints]` table. When a lint really doesn't fit some code, silence it right
+there with `#[expect(clippy::..., reason = "...")]`, never crate-wide. See
+[ADR 0013](adr/0013-strict-clippy.md).
+
 ## Project layout
 
 ```

@@ -61,9 +61,7 @@ fn asset_for_platform() -> Result<CeAsset, String> {
         ("windows", "x86") => {
             CeAsset { file_name: "fallout2-ce-windows-x86.zip", kind: ArchiveKind::Zip, bin_name: "fallout2-ce.exe" }
         }
-        (os, arch) => {
-            return Err(format!("No Fallout 2 CE build available for this platform/CPU ({os}/{arch})."))
-        }
+        (os, arch) => return Err(format!("No Fallout 2 CE build available for this platform/CPU ({os}/{arch}).")),
     };
     Ok(asset)
 }
@@ -75,10 +73,7 @@ fn ce_state_path(paths: &Paths) -> PathBuf {
 /// What the launcher last installed: the release's publish time and asset name, for
 /// display. Not needed for detection, which just checks `game_bin()` directly.
 pub fn load_ce_state(paths: &Paths) -> BTreeMap<String, String> {
-    std::fs::read_to_string(ce_state_path(paths))
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+    std::fs::read_to_string(ce_state_path(paths)).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
 }
 
 pub fn save_ce_state(paths: &Paths, state: &BTreeMap<String, String>) -> io::Result<()> {
@@ -176,13 +171,8 @@ fn extract_members(
                 if file.is_dir() {
                     continue;
                 }
-                let parts: Vec<String> = file
-                    .name()
-                    .replace('\\', "/")
-                    .split('/')
-                    .filter(|p| !p.is_empty())
-                    .map(str::to_string)
-                    .collect();
+                let parts: Vec<String> =
+                    file.name().replace('\\', "/").split('/').filter(|p| !p.is_empty()).map(str::to_string).collect();
                 if parts.len() == 2 && wanted.contains(parts[1].as_str()) {
                     let mut buf = Vec::new();
                     file.read_to_end(&mut buf).map_err(|e| e.to_string())?;

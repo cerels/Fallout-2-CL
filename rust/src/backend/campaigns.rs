@@ -41,11 +41,7 @@ pub struct Campaign {
 
 impl Campaign {
     pub fn root(&self, paths: &Paths) -> PathBuf {
-        if self.subdir.is_empty() {
-            paths.launcher_dir().to_path_buf()
-        } else {
-            paths.launcher_dir().join(self.subdir)
-        }
+        if self.subdir.is_empty() { paths.launcher_dir().to_path_buf() } else { paths.launcher_dir().join(self.subdir) }
     }
 
     pub fn is_installed(&self, paths: &Paths) -> bool {
@@ -118,10 +114,7 @@ pub fn installed_shareable_campaigns(paths: &Paths) -> Vec<&'static Campaign> {
 /// Which already-installed shareable campaign a freshly-installed one should seed its
 /// shared settings from: Vanilla/CE if it's installed, else the first installed shareable
 /// campaign in `CAMPAIGNS` order. `None` if `new_campaign` is the only one installed so far.
-pub fn shared_settings_seed_source(
-    paths: &Paths,
-    new_campaign: &Campaign,
-) -> Option<&'static Campaign> {
+pub fn shared_settings_seed_source(paths: &Paths, new_campaign: &Campaign) -> Option<&'static Campaign> {
     let candidates: Vec<&'static Campaign> =
         installed_shareable_campaigns(paths).into_iter().filter(|c| c.id != new_campaign.id).collect();
     candidates.iter().find(|c| c.id == DEFAULT_ID).or_else(|| candidates.first()).copied()

@@ -16,7 +16,9 @@ mod gui;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use backend::campaigns::{activate, by_id, forced_campaign_id, load_last_campaign_id, save_last_campaign_id, DEFAULT_ID};
+use backend::campaigns::{
+    DEFAULT_ID, activate, by_id, forced_campaign_id, load_last_campaign_id, save_last_campaign_id,
+};
 use backend::ini_file::IniFile;
 use backend::launch::{exec_game, game_args, launcher_prefs};
 use backend::paths::Paths;

@@ -84,10 +84,8 @@ fn read_binary_vdf(data: &[u8], start: usize, end: usize) -> io::Result<(VdfMap,
                 VdfValue::Str(s)
             }
             0x02 => {
-                let bytes: [u8; 4] = data
-                    .get(i..i + 4)
-                    .and_then(|s| s.try_into().ok())
-                    .ok_or_else(|| invalid("truncated int32"))?;
+                let bytes: [u8; 4] =
+                    data.get(i..i + 4).and_then(|s| s.try_into().ok()).ok_or_else(|| invalid("truncated int32"))?;
                 i += 4;
                 VdfValue::Int(i32::from_le_bytes(bytes))
             }
@@ -230,12 +228,7 @@ fn pick_userdata_config() -> Option<PathBuf> {
 
 /// Add or update (matched by `exe`) one non-Steam game shortcut. Returns the `shortcuts.vdf`
 /// path written.
-pub fn add_non_steam_game(
-    name: &str,
-    exe: &Path,
-    start_dir: &Path,
-    launch_options: &str,
-) -> Result<PathBuf, String> {
+pub fn add_non_steam_game(name: &str, exe: &Path, start_dir: &Path, launch_options: &str) -> Result<PathBuf, String> {
     let config_dir = pick_userdata_config()
         .ok_or_else(|| "Couldn't find a Steam userdata folder - is Steam installed?".to_string())?;
     add_non_steam_game_in(&config_dir, name, exe, start_dir, launch_options)
@@ -260,8 +253,7 @@ fn add_non_steam_game_in(
         r.insert("shortcuts".to_string(), VdfValue::Map(VdfMap::new()));
         r
     };
-    let VdfValue::Map(shortcuts) =
-        root.entry("shortcuts".to_string()).or_insert_with(|| VdfValue::Map(VdfMap::new()))
+    let VdfValue::Map(shortcuts) = root.entry("shortcuts".to_string()).or_insert_with(|| VdfValue::Map(VdfMap::new()))
     else {
         return Err("shortcuts.vdf: top-level \"shortcuts\" is not a map".to_string());
     };
@@ -300,10 +292,7 @@ fn add_non_steam_game_in(
     entry.insert("DevkitOverrideAppID".to_string(), VdfValue::Int(0));
     entry.insert("LastPlayTime".to_string(), VdfValue::Int(get_int("LastPlayTime", 0)));
     entry.insert("FlatpakAppID".to_string(), VdfValue::Str(get_str("FlatpakAppID", "")));
-    entry.insert(
-        "tags".to_string(),
-        existing.get("tags").cloned().unwrap_or_else(|| VdfValue::Map(VdfMap::new())),
-    );
+    entry.insert("tags".to_string(), existing.get("tags").cloned().unwrap_or_else(|| VdfValue::Map(VdfMap::new())));
 
     shortcuts.insert(key, VdfValue::Map(entry));
     write_shortcuts(&path, &root).map_err(|e| e.to_string())?;
@@ -444,9 +433,8 @@ mod tests {
 
         let exe = PathBuf::from("/game/f2launcher");
         let start = PathBuf::from("/game");
-        let path1 =
-            add_non_steam_game_in(tmp.path(), "Fallout 2 Launcher — Nevada", &exe, &start, "--campaign=nevada")
-                .unwrap();
+        let path1 = add_non_steam_game_in(tmp.path(), "Fallout 2 Launcher — Nevada", &exe, &start, "--campaign=nevada")
+            .unwrap();
         let root = read_shortcuts(&path1).unwrap();
         let shortcuts = root.get("shortcuts").unwrap().as_map().unwrap();
         assert_eq!(shortcuts.len(), 1);
@@ -482,10 +470,7 @@ mod tests {
         tags.insert("favorite".to_string(), VdfValue::Str("1".to_string()));
         let mut existing_entry = VdfMap::new();
         existing_entry.insert("appname".to_string(), VdfValue::Str("Old Name".to_string()));
-        existing_entry.insert(
-            "exe".to_string(),
-            VdfValue::Str(format!("\"{}\"", exe.display())),
-        );
+        existing_entry.insert("exe".to_string(), VdfValue::Str(format!("\"{}\"", exe.display())));
         existing_entry.insert("icon".to_string(), VdfValue::Str("/game/icon.ico".to_string()));
         existing_entry.insert("LastPlayTime".to_string(), VdfValue::Int(1_700_000_000));
         existing_entry.insert("FlatpakAppID".to_string(), VdfValue::Str("com.example.App".to_string()));
@@ -520,13 +505,7 @@ mod tests {
         write_binary_vdf(&root, true, &mut data);
         std::fs::write(&path, data).unwrap();
 
-        let result = add_non_steam_game_in(
-            tmp.path(),
-            "Name",
-            Path::new("/game/f2launcher"),
-            Path::new("/game"),
-            "",
-        );
+        let result = add_non_steam_game_in(tmp.path(), "Name", Path::new("/game/f2launcher"), Path::new("/game"), "");
         assert!(result.is_err());
     }
 
@@ -536,13 +515,7 @@ mod tests {
         let path = tmp.path().join("shortcuts.vdf");
         std::fs::write(&path, [0xFFu8, 0x00, 0x00]).unwrap(); // 0xFF is not a valid type byte
 
-        let result = add_non_steam_game_in(
-            tmp.path(),
-            "Name",
-            Path::new("/game/f2launcher"),
-            Path::new("/game"),
-            "",
-        );
+        let result = add_non_steam_game_in(tmp.path(), "Name", Path::new("/game/f2launcher"), Path::new("/game"), "");
         assert!(result.is_err());
     }
 

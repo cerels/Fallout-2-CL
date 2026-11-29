@@ -67,18 +67,14 @@ mod tests {
 
     #[test]
     fn get_bytes_returns_the_response_body() {
-        let url = one_shot_server(
-            b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello",
-        );
+        let url = one_shot_server(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello");
         let bytes = get_bytes(&url, Duration::from_secs(5)).unwrap();
         assert_eq!(bytes, b"hello");
     }
 
     #[test]
     fn get_bytes_errors_on_a_4xx_status_instead_of_returning_the_body() {
-        let url = one_shot_server(
-            b"HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\nConnection: close\r\n\r\nnot found",
-        );
+        let url = one_shot_server(b"HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\nConnection: close\r\n\r\nnot found");
         assert!(get_bytes(&url, Duration::from_secs(5)).is_err());
     }
 
@@ -111,9 +107,7 @@ mod tests {
 
     #[test]
     fn get_json_errors_on_a_body_that_is_not_valid_json() {
-        let url = one_shot_server(
-            b"HTTP/1.1 200 OK\r\nContent-Length: 11\r\nConnection: close\r\n\r\nnot json!!!",
-        );
+        let url = one_shot_server(b"HTTP/1.1 200 OK\r\nContent-Length: 11\r\nConnection: close\r\n\r\nnot json!!!");
         assert!(get_json(&url, Duration::from_secs(5)).is_err());
     }
 }

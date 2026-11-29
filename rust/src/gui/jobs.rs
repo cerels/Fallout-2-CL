@@ -4,9 +4,9 @@
 //! thread (`docs/adr/0005-boring-rust.md`); no async runtime needed for a handful of
 //! one-shot background calls.
 
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::mpsc::{Receiver, Sender, channel};
 
-use crate::backend::campaigns::{activate, Campaign};
+use crate::backend::campaigns::{Campaign, activate};
 use crate::backend::paths::{Paths, SharedPaths};
 
 /// Build a fresh, campaign-activated `Paths` for a background job. A job closure must be

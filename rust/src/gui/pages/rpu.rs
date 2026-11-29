@@ -154,7 +154,9 @@ fn on_action(app: &mut App, installed: bool) {
     app.rpu_busy = true;
     if !installed || app.rpu_pending_update.take().is_some() {
         app.job_stages.insert("rpu".to_string(), "Downloading\u{2026}".to_string());
-        app.jobs.spawn("rpu", move |report| crate::gui::jobs::JobOutcome::RpuInstall(install_rpu(&fresh_paths(ce), report)));
+        app.jobs.spawn("rpu", move |report| {
+            crate::gui::jobs::JobOutcome::RpuInstall(install_rpu(&fresh_paths(ce), report))
+        });
     } else {
         app.job_stages.insert("rpu".to_string(), "Working\u{2026}".to_string());
         app.jobs.spawn("rpu", move |_report| {

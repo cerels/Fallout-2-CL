@@ -58,8 +58,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             format!("Not found ({bin_name} is missing)")
         };
 
-        let mods =
-            if app.store.catalog.headlines.is_empty() { "none with a schema".to_string() } else { app.store.catalog.headlines.join(", ") };
+        let mods = if app.store.catalog.headlines.is_empty() {
+            "none with a schema".to_string()
+        } else {
+            app.store.catalog.headlines.join(", ")
+        };
         let version = app
             .store
             .catalog
@@ -73,10 +76,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         ui.label(egui::RichText::new(format!("Version string: {version}")).color(theme::MUTED));
         ui.label(egui::RichText::new(format!("Folder: {}", app.paths.game_dir().display())).color(theme::MUTED));
         ui.label(
-            egui::RichText::new("Every time the launcher saves, the previous config files are copied to \
-                                  backup/launcher/ first.")
-                .color(theme::MUTED)
-                .small(),
+            egui::RichText::new(
+                "Every time the launcher saves, the previous config files are copied to \
+                                  backup/launcher/ first.",
+            )
+            .color(theme::MUTED)
+            .small(),
         );
     });
     ui.add_space(12.0);

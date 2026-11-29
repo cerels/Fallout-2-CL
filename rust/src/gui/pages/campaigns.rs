@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui;
 
-use crate::backend::campaigns::{Campaign, CAMPAIGNS};
+use crate::backend::campaigns::{CAMPAIGNS, Campaign};
 use crate::backend::launch_option::steam_launch_option;
 use crate::backend::paths::Paths;
 use crate::backend::steam_shortcuts::add_campaign_to_steam;
@@ -262,9 +262,10 @@ fn maybe_autodetect_fallout1(app: &mut App) {
     }
     app.fallout1_autodetect_tried = true;
     if app.fallout1_path.trim().is_empty()
-        && let Some(master_dat) = detect_fallout1_master_dat(&app.paths) {
-            app.fallout1_path = master_dat.to_string_lossy().into_owned();
-        }
+        && let Some(master_dat) = detect_fallout1_master_dat(&app.paths)
+    {
+        app.fallout1_path = master_dat.to_string_lossy().into_owned();
+    }
 }
 
 /// Best-effort guess at a sibling Fallout 1 install's MASTER.DAT - `None` when nothing in
@@ -289,9 +290,8 @@ fn detect_fallout1_master_dat(paths: &Paths) -> Option<PathBuf> {
 /// Open a native "pick a file" dialog for Fallout 1's MASTER.DAT, starting from the
 /// autodetected folder (or the directory of whatever's already typed) when there is one.
 fn browse_for_fallout1_master_dat(app: &mut App) {
-    let mut dialog = rfd::FileDialog::new()
-        .set_title("Locate Fallout 1's MASTER.DAT")
-        .add_filter("MASTER.DAT", &["dat", "DAT"]);
+    let mut dialog =
+        rfd::FileDialog::new().set_title("Locate Fallout 1's MASTER.DAT").add_filter("MASTER.DAT", &["dat", "DAT"]);
     let start_dir = Path::new(app.fallout1_path.trim())
         .parent()
         .filter(|dir| dir.is_dir())

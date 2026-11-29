@@ -83,8 +83,7 @@ fn read_directory(dat: &Path) -> io::Result<HashMap<String, DatEntry>> {
     for _ in 0..count {
         let name_len = read_u32(&tree, o)? as usize;
         o += 4;
-        let name_bytes =
-            tree.get(o..o + name_len).ok_or_else(|| invalid("DAT entry name runs past the tree"))?;
+        let name_bytes = tree.get(o..o + name_len).ok_or_else(|| invalid("DAT entry name runs past the tree"))?;
         let name: String = name_bytes.iter().map(|&b| b as char).collect::<String>().to_lowercase();
         o += name_len;
 
@@ -113,14 +112,18 @@ pub fn parse_ini_text(text: &str) -> HashMap<(String, String), String> {
     for line in text.lines() {
         let t = line.trim();
         if let Some(rest) = t.strip_prefix('[')
-            && let Some(end) = rest.find(']') {
-                section = rest[..end].trim().to_lowercase();
-                continue;
-            }
-        if t.contains('=') && !t.starts_with(';') && !t.starts_with('#')
-            && let Some((k, v)) = t.split_once('=') {
-                values.insert((section.clone(), k.trim().to_lowercase()), v.trim().to_string());
-            }
+            && let Some(end) = rest.find(']')
+        {
+            section = rest[..end].trim().to_lowercase();
+            continue;
+        }
+        if t.contains('=')
+            && !t.starts_with(';')
+            && !t.starts_with('#')
+            && let Some((k, v)) = t.split_once('=')
+        {
+            values.insert((section.clone(), k.trim().to_lowercase()), v.trim().to_string());
+        }
     }
     values
 }
@@ -303,9 +306,6 @@ mod tests {
     #[test]
     fn parse_ini_text_value_may_itself_contain_an_equals_sign() {
         let values = parse_ini_text("[Section]\npath=C:\\a=b\\c\n");
-        assert_eq!(
-            values.get(&("section".into(), "path".into())),
-            Some(&"C:\\a=b\\c".to_string())
-        );
+        assert_eq!(values.get(&("section".into(), "path".into())), Some(&"C:\\a=b\\c".to_string()));
     }
 }

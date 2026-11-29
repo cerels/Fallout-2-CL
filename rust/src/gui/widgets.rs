@@ -65,25 +65,15 @@ pub fn toggle_switch(ui: &mut egui::Ui, on: &mut bool) -> egui::Response {
     response
 }
 
-const RESOLUTION_PRESETS: &[&str] = &[
-    "1280x720",
-    "1366x768",
-    "1600x900",
-    "1920x1080",
-    "1920x1200",
-    "2560x1080",
-    "2560x1440",
-    "3440x1440",
-    "3840x2160",
-];
+const RESOLUTION_PRESETS: &[&str] =
+    &["1280x720", "1366x768", "1600x900", "1920x1080", "1920x1200", "2560x1080", "2560x1440", "3440x1440", "3840x2160"];
 
 /// Whether a setting matches a lowercased search string - against its label, help, note and
 /// raw key, same fields the old Qt build's `SettingRow.search_text` indexed. Callers filter
 /// a group's settings with this *before* drawing, so an empty group's card can be skipped
 /// entirely instead of being drawn with nothing in it.
 pub fn setting_matches(s: &Setting, search: &str) -> bool {
-    search.is_empty()
-        || format!("{} {} {} {}", s.label, s.help, s.note, s.key).to_lowercase().contains(search)
+    search.is_empty() || format!("{} {} {} {}", s.label, s.help, s.note, s.key).to_lowercase().contains(search)
 }
 
 /// Draw one settings row: label/help/note on the left, the right control for `s.kind` on the
@@ -115,11 +105,10 @@ pub fn setting_row(ui: &mut egui::Ui, s: &Setting, store: &mut Store, capturing:
                     ui.horizontal(|ui| {
                         ui.label(theme::bold(&s.label).color(theme::STRONG_TEXT));
                         if s.shared {
-                            ui.label(egui::RichText::new("shared").small().color(theme::accent(ui)))
-                                .on_hover_text(
-                                    "Saving this writes the same value into every other installed \
+                            ui.label(egui::RichText::new("shared").small().color(theme::accent(ui))).on_hover_text(
+                                "Saving this writes the same value into every other installed \
                                      campaign that shares this engine's config format.",
-                                );
+                            );
                         }
                     });
                     if !s.help.is_empty() {
@@ -139,9 +128,10 @@ pub fn setting_row(ui: &mut egui::Ui, s: &Setting, store: &mut Store, capturing:
                             .add(egui::Button::new("\u{21ba}").frame(false))
                             .on_hover_text("Reset to default")
                             .clicked()
-                        && let Some(d) = default {
-                            store.set(&sid, &d);
-                        }
+                        && let Some(d) = default
+                    {
+                        store.set(&sid, &d);
+                    }
                     draw_control(ui, s, store, capturing);
                 });
             },
@@ -163,7 +153,8 @@ fn draw_control(ui: &mut egui::Ui, s: &Setting, store: &mut Store, capturing: &m
             let label = s
                 .options
                 .iter()
-                .find(|(v, _)| v == &current).map_or_else(|| format!("Custom ({current})"), |(_, l)| l.clone());
+                .find(|(v, _)| v == &current)
+                .map_or_else(|| format!("Custom ({current})"), |(_, l)| l.clone());
             egui::ComboBox::from_id_salt(&sid).selected_text(label).width(220.0).show_ui(ui, |ui| {
                 for (value, opt_label) in &s.options {
                     if ui.selectable_label(value == &current, opt_label).clicked() {
@@ -260,7 +251,11 @@ fn draw_key_capture(ui: &mut egui::Ui, s: &Setting, sid: &str, store: &mut Store
         dik_label(store.value(sid))
     };
     let button = egui::Button::new(egui::RichText::new(text).monospace())
-        .fill(if is_capturing { egui::Color32::from_rgb(0x2a, 0x1e, 0x08) } else { ui.visuals().widgets.inactive.weak_bg_fill })
+        .fill(if is_capturing {
+            egui::Color32::from_rgb(0x2a, 0x1e, 0x08)
+        } else {
+            ui.visuals().widgets.inactive.weak_bg_fill
+        })
         .stroke(egui::Stroke::new(1.0, if is_capturing { theme::AMBER } else { theme::stroke_color() }));
     if ui.add_sized([180.0, 0.0], button).clicked() {
         *capturing = Some(sid.to_string());
@@ -330,13 +325,7 @@ fn draw_number(ui: &mut egui::Ui, s: &Setting, sid: &str, store: &mut Store, flo
         let changed = if s.slider {
             ui.add(egui::Slider::new(&mut v, range).suffix(&s.suffix)).changed()
         } else {
-            ui.add(
-                egui::DragValue::new(&mut v)
-                    .range(range)
-                    .speed(s.step.max(1.0))
-                    .suffix(&s.suffix),
-            )
-            .changed()
+            ui.add(egui::DragValue::new(&mut v).range(range).speed(s.step.max(1.0)).suffix(&s.suffix)).changed()
         };
         if changed {
             store.set(sid, &v.to_string());

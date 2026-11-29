@@ -24,8 +24,7 @@ use regex::Regex;
 
 use super::paths::Paths;
 
-const SETTING_TYPES: &[&str] =
-    &["bool", "choice", "int", "float", "volume", "key", "resolution", "text"];
+const SETTING_TYPES: &[&str] = &["bool", "choice", "int", "float", "volume", "key", "resolution", "text"];
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct EnabledIf {
@@ -296,21 +295,19 @@ fn schema_sources(paths: &Paths) -> Vec<(String, bool, io::Result<String>)> {
 
     let mods_dir = paths.ci_path("mods", None);
     if mods_dir.is_dir()
-        && let Ok(entries) = std::fs::read_dir(&mods_dir) {
-            let mut extra: Vec<PathBuf> = entries
-                .flatten()
-                .map(|e| e.path())
-                .filter(|p| {
-                    p.file_name()
-                        .is_some_and(|n| n.to_string_lossy().to_lowercase().ends_with(".schema.toml"))
-                })
-                .collect();
-            extra.sort();
-            for path in extra {
-                let name = path.file_name().unwrap().to_string_lossy().to_string();
-                sources.push((name, false, std::fs::read_to_string(&path)));
-            }
+        && let Ok(entries) = std::fs::read_dir(&mods_dir)
+    {
+        let mut extra: Vec<PathBuf> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().to_lowercase().ends_with(".schema.toml")))
+            .collect();
+        extra.sort();
+        for path in extra {
+            let name = path.file_name().unwrap().to_string_lossy().to_string();
+            sources.push((name, false, std::fs::read_to_string(&path)));
         }
+    }
     sources
 }
 
@@ -324,10 +321,7 @@ fn value_to_string(v: &toml::Value) -> String {
     }
 }
 
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "setting bounds are small; f64 is exact for integers up to 2^53"
-)]
+#[expect(clippy::cast_precision_loss, reason = "setting bounds are small; f64 is exact for integers up to 2^53")]
 fn as_number(v: &toml::Value) -> Option<f64> {
     match v {
         toml::Value::Integer(i) => Some(*i as f64),
@@ -359,12 +353,7 @@ fn parse_enabled_if(v: &toml::Value) -> EnabledIf {
     }
 }
 
-fn setting_from_toml(
-    data: &toml::Value,
-    group: &toml::Value,
-    where_: &str,
-    optional: bool,
-) -> Result<Setting, String> {
+fn setting_from_toml(data: &toml::Value, group: &toml::Value, where_: &str, optional: bool) -> Result<Setting, String> {
     let kind = data.get("type").and_then(|v| v.as_str()).unwrap_or("text").to_string();
     if !SETTING_TYPES.contains(&kind.as_str()) {
         return Err(format!("{where_}: unknown type {kind:?}"));
@@ -377,14 +366,9 @@ fn setting_from_toml(
     let key = data.get("key").and_then(|v| v.as_str()).unwrap_or_default().to_string();
     let label = data.get("label").and_then(|v| v.as_str()).unwrap_or_default().to_string();
 
-    let file_id = data
-        .get("file")
-        .and_then(|v| v.as_str())
-        .or_else(|| group.get("file").and_then(|v| v.as_str()));
-    let section = data
-        .get("section")
-        .and_then(|v| v.as_str())
-        .or_else(|| group.get("section").and_then(|v| v.as_str()));
+    let file_id = data.get("file").and_then(|v| v.as_str()).or_else(|| group.get("file").and_then(|v| v.as_str()));
+    let section =
+        data.get("section").and_then(|v| v.as_str()).or_else(|| group.get("section").and_then(|v| v.as_str()));
     let (Some(file_id), Some(section)) = (file_id.filter(|f| !f.is_empty()), section) else {
         return Err(format!("{where_}: {key} needs a file and section"));
     };
@@ -395,9 +379,7 @@ fn setting_from_toml(
         for opt in opts {
             let entries = opt.as_array().cloned().unwrap_or_default();
             if entries.len() != 2 && entries.len() != 3 {
-                return Err(format!(
-                    "{where_}: options entries are [value, label] or [value, label, requires_engine]"
-                ));
+                return Err(format!("{where_}: options entries are [value, label] or [value, label, requires_engine]"));
             }
             let value = value_to_string(&entries[0]);
             let opt_label = value_to_string(&entries[1]);
@@ -589,8 +571,7 @@ fn add_generated_ini_pages(cat: &mut Catalog, paths: &Paths) {
         let p = paths.ci_path(rel, None);
         p.canonicalize().unwrap_or(p)
     };
-    let covered: HashSet<PathBuf> =
-        cat.files.values().chain(&cat.not_settings).map(|rel| canonical(rel)).collect();
+    let covered: HashSet<PathBuf> = cat.files.values().chain(&cat.not_settings).map(|rel| canonical(rel)).collect();
 
     let Ok(entries) = std::fs::read_dir(paths.ci_path("mods", None)) else { return };
     let mut ini_paths: Vec<PathBuf> = entries
@@ -657,16 +638,12 @@ fn option_re() -> &'static Regex {
 /// A comment that talks about values other than 0/1 ("set to 2", "-1 is vanilla", "is 49").
 fn non_bool_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        Regex::new(r"(?i)(?:^|\s)-1\b|\b(?:set (?:it )?to|to|is|=)\s*(?:[2-9]|\d\d+)\b").unwrap()
-    })
+    RE.get_or_init(|| Regex::new(r"(?i)(?:^|\s)-1\b|\b(?:set (?:it )?to|to|is|=)\s*(?:[2-9]|\d\d+)\b").unwrap())
 }
 
 fn bool_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        Regex::new(r"(?i)enable|disable|set (?:it )?to [01]\b|\b1/0\b|\b0/1\b|\bon\b|\boff\b").unwrap()
-    })
+    RE.get_or_init(|| Regex::new(r"(?i)enable|disable|set (?:it )?to [01]\b|\b1/0\b|\b0/1\b|\bon\b|\boff\b").unwrap())
 }
 
 fn scan_code_re() -> &'static Regex {
@@ -785,8 +762,7 @@ fn generate_ini_groups(path: &Path, file_id: &str) -> io::Result<(Vec<SettingGro
                 None => raw_value.trim().to_string(),
             };
             let bool_hint = bool_re().is_match(&preamble.join(" "));
-            let setting =
-                infer_setting(file_id, section.as_deref().unwrap(), key, &value, &comments, bool_hint);
+            let setting = infer_setting(file_id, section.as_deref().unwrap(), key, &value, &comments, bool_hint);
             if let Some((_, settings)) = groups.last_mut() {
                 settings.push(setting);
             }
@@ -905,7 +881,10 @@ mod tests {
         let comments = vec!["0 - Fullscreen".to_string(), "1 - Windowed".to_string()];
         let s = infer_setting("cfg", "screen", "windowed", "0", &comments, false);
         assert_eq!(s.kind, "choice");
-        assert_eq!(s.options, vec![("0".to_string(), "Fullscreen".to_string()), ("1".to_string(), "Windowed".to_string())]);
+        assert_eq!(
+            s.options,
+            vec![("0".to_string(), "Fullscreen".to_string()), ("1".to_string(), "Windowed".to_string())]
+        );
     }
 
     #[test]
@@ -1055,11 +1034,8 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let paths = Paths::new(tmp.path().to_path_buf());
         std::fs::create_dir_all(tmp.path().join("mods")).unwrap();
-        std::fs::write(
-            tmp.path().join("mods").join("UncoveredMod.ini"),
-            "[main]\n; Enable the feature\nfeature=1\n",
-        )
-        .unwrap();
+        std::fs::write(tmp.path().join("mods").join("UncoveredMod.ini"), "[main]\n; Enable the feature\nfeature=1\n")
+            .unwrap();
 
         let cat = load_catalog(&paths);
         let page = cat.pages.iter().find(|p| p.name == "UncoveredMod").expect("generated page");
@@ -1408,10 +1384,7 @@ mod tests {
         );
 
         let cat = load_catalog(&paths);
-        assert_eq!(
-            cat.defaults_from.get("cfg"),
-            Some(&("master.dat".to_string(), "fallout2.cfg".to_string()))
-        );
+        assert_eq!(cat.defaults_from.get("cfg"), Some(&("master.dat".to_string(), "fallout2.cfg".to_string())));
     }
 
     #[test]
@@ -1485,8 +1458,7 @@ mod tests {
         let cat = load_catalog(&paths);
         let all: Vec<&Setting> = cat.pages.iter().flat_map(|p| &p.groups).flat_map(|(_, ss)| ss).collect();
 
-        let shared_keys: HashSet<&str> =
-            all.iter().filter(|s| s.shared).map(|s| s.key.as_str()).collect();
+        let shared_keys: HashSet<&str> = all.iter().filter(|s| s.shared).map(|s| s.key.as_str()).collect();
         let expected: HashSet<&str> = [
             "resolution_x|resolution_y",
             "windowed",

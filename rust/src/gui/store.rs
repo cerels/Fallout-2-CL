@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use crate::backend::campaigns;
-use crate::backend::dat::{parse_ini_text, DatCache};
+use crate::backend::dat::{DatCache, parse_ini_text};
 use crate::backend::ini_file::IniFile;
 use crate::backend::log;
 use crate::backend::paths::SharedPaths;
@@ -147,10 +147,11 @@ impl Store {
             let Some(f) = self.files.get_mut(&s.file) else { continue };
             if s.kind == "resolution" {
                 if let Some((kx, ky)) = s.key.split_once('|')
-                    && let Some((x, y)) = value.to_lowercase().split_once('x') {
-                        f.set(&s.section, kx, x);
-                        f.set(&s.section, ky, y);
-                    }
+                    && let Some((x, y)) = value.to_lowercase().split_once('x')
+                {
+                    f.set(&s.section, kx, x);
+                    f.set(&s.section, ky, y);
+                }
             } else {
                 f.set(&s.section, &s.key, &value);
             }
@@ -161,20 +162,22 @@ impl Store {
         let mut stamp_used = false;
         for fid in &touched {
             let Some(f) = self.files.get(fid) else { continue };
-            if f.exists() && fid.as_str() != "launcher"
-                && let Some(rel) = self.catalog.files.get(fid) {
-                    let dest = paths.backup_dir().join(&stamp).join(rel);
-                    if !dest.exists() {
-                        if let Some(parent) = dest.parent() {
-                            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-                        }
-                        // Re-resolved rather than read off `f` (`IniFile` doesn't expose its
-                        // own path) - same case-insensitive lookup `Store::new` used to open
-                        // it in the first place, so it names the same file.
-                        std::fs::copy(paths.ci_path(rel, None), &dest).map_err(|e| e.to_string())?;
-                        stamp_used = true;
+            if f.exists()
+                && fid.as_str() != "launcher"
+                && let Some(rel) = self.catalog.files.get(fid)
+            {
+                let dest = paths.backup_dir().join(&stamp).join(rel);
+                if !dest.exists() {
+                    if let Some(parent) = dest.parent() {
+                        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
                     }
+                    // Re-resolved rather than read off `f` (`IniFile` doesn't expose its
+                    // own path) - same case-insensitive lookup `Store::new` used to open
+                    // it in the first place, so it names the same file.
+                    std::fs::copy(paths.ci_path(rel, None), &dest).map_err(|e| e.to_string())?;
+                    stamp_used = true;
                 }
+            }
         }
         if stamp_used {
             self.backup_stamp = Some(stamp);
@@ -251,10 +254,11 @@ fn sync_into_campaign(
         for (s, value) in &entries {
             if s.kind == "resolution" {
                 if let Some((kx, ky)) = s.key.split_once('|')
-                    && let Some((x, y)) = value.to_lowercase().split_once('x') {
-                        f.set(&s.section, kx, x);
-                        f.set(&s.section, ky, y);
-                    }
+                    && let Some((x, y)) = value.to_lowercase().split_once('x')
+                {
+                    f.set(&s.section, kx, x);
+                    f.set(&s.section, ky, y);
+                }
             } else {
                 f.set(&s.section, &s.key, value);
             }
@@ -283,9 +287,7 @@ fn decode_latin1(bytes: &[u8]) -> String {
 /// domain); UTC rather than local time, which only matters for the folder's label, not for
 /// anything this launcher reads back.
 pub(crate) fn timestamp_now() -> String {
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let secs = i64::try_from(secs).unwrap_or(i64::MAX);
     let (days, time_of_day) = (secs.div_euclid(SECS_PER_DAY), secs.rem_euclid(SECS_PER_DAY));
     let (hh, mm, ss) = (time_of_day / 3600, (time_of_day % 3600) / 60, time_of_day % 60);
@@ -325,11 +327,7 @@ mod tests {
         std::fs::write(tmp.path().join("fallout2.cfg"), "[sound]\nmaster_volume=100\n").unwrap();
         std::fs::create_dir_all(tmp.path().join("Nevada")).unwrap();
         std::fs::write(tmp.path().join("Nevada").join("fallout2-ce"), b"").unwrap();
-        std::fs::write(
-            tmp.path().join("Nevada").join("fallout2.cfg"),
-            "[sound]\nmaster_volume=100\n",
-        )
-        .unwrap();
+        std::fs::write(tmp.path().join("Nevada").join("fallout2.cfg"), "[sound]\nmaster_volume=100\n").unwrap();
         let paths = crate::backend::paths::Paths::new(tmp.path().to_path_buf());
         (tmp, paths)
     }

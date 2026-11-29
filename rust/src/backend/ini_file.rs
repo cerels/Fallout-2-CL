@@ -107,9 +107,8 @@ impl IniFile {
     fn key_prefix(line: &str) -> &str {
         let eq = line.find('=').expect("only called on lines find() matched, which contain '='");
         let after_eq = eq + 1;
-        let value_start = line[after_eq..]
-            .find(|c: char| c != ' ' && c != '\t')
-            .map_or(line.len(), |offset| after_eq + offset);
+        let value_start =
+            line[after_eq..].find(|c: char| c != ' ' && c != '\t').map_or(line.len(), |offset| after_eq + offset);
         &line[..value_start]
     }
 
@@ -141,8 +140,7 @@ pub(crate) fn split_lines(raw: &str) -> Vec<String> {
     if raw.is_empty() {
         return Vec::new();
     }
-    let mut lines: Vec<String> =
-        raw.split('\n').map(|l| l.strip_suffix('\r').unwrap_or(l).to_string()).collect();
+    let mut lines: Vec<String> = raw.split('\n').map(|l| l.strip_suffix('\r').unwrap_or(l).to_string()).collect();
     if raw.ends_with('\n') {
         lines.pop();
     }
@@ -207,10 +205,7 @@ mod tests {
     fn set_new_key_in_existing_section_inserts_before_trailing_blank_lines() {
         let (_tmp, mut ini) = ini_with("[Display]\nWindowed=1\n\n[Audio]\nVolume=5\n");
         ini.set("Display", "Scale", "2");
-        assert_eq!(
-            ini.lines,
-            vec!["[Display]", "Windowed=1", "Scale=2", "", "[Audio]", "Volume=5"]
-        );
+        assert_eq!(ini.lines, vec!["[Display]", "Windowed=1", "Scale=2", "", "[Audio]", "Volume=5"]);
     }
 
     #[test]
@@ -279,9 +274,7 @@ mod tests {
         ini.set("Display", "Gamma", "1");
         assert_eq!(
             ini.lines,
-            vec![
-                "[Display]", "Windowed=1", "Gamma=1", "[Audio]", "Volume=5", "[Display]", "Scale=2"
-            ]
+            vec!["[Display]", "Windowed=1", "Gamma=1", "[Audio]", "Volume=5", "[Display]", "Scale=2"]
         );
     }
 
@@ -305,15 +298,20 @@ mod tests {
         // reinterpreted as UTF-8 (which 0xE9 alone is not valid as).
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("accented.ini");
-        fs::write(&path, [b'[', b'D', b']', b'\n', b'N', b'a', b'm', b'e', b'=', 0xE9, b'\n'])
-            .unwrap();
+        fs::write(&path, [b'[', b'D', b']', b'\n', b'N', b'a', b'm', b'e', b'=', 0xE9, b'\n']).unwrap();
         let mut ini = IniFile::open(path.clone()).unwrap();
         assert_eq!(ini.get("D", "Name"), Some("\u{e9}".to_string()));
 
         ini.set("D", "Other", "\u{e9}\u{e9}");
         ini.save().unwrap();
         let saved = fs::read(&path).unwrap();
-        assert_eq!(saved, [b'[', b'D', b']', b'\n', b'N', b'a', b'm', b'e', b'=', 0xE9, b'\n', b'O', b't', b'h', b'e', b'r', b'=', 0xE9, 0xE9, b'\n']);
+        assert_eq!(
+            saved,
+            [
+                b'[', b'D', b']', b'\n', b'N', b'a', b'm', b'e', b'=', 0xE9, b'\n', b'O', b't', b'h', b'e', b'r', b'=',
+                0xE9, 0xE9, b'\n'
+            ]
+        );
     }
 
     #[test]

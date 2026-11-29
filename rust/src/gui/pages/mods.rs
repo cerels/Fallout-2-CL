@@ -8,8 +8,8 @@ use std::collections::{HashMap, HashSet};
 use eframe::egui;
 
 use crate::backend::mod_catalog::{
-    check_for_update, delete_flat_entry_files, delete_mod_files, install_catalog_entry, load_catalog_state,
-    save_catalog_state, CatalogEntry,
+    CatalogEntry, check_for_update, delete_flat_entry_files, delete_mod_files, install_catalog_entry,
+    load_catalog_state, save_catalog_state,
 };
 use crate::backend::paths::SharedPaths;
 use crate::gui::app::{App, ConfirmAction, PendingConfirm};
@@ -98,7 +98,8 @@ impl ModsPage {
                 if paths.mod_installed(&name) {
                     let entry = find_catalog_entry(mod_catalog, &name);
                     let subtitle = entry
-                        .as_ref().map_or_else(|| mod_info.get(&lower).cloned().unwrap_or_default(), |e| e.description.clone());
+                        .as_ref()
+                        .map_or_else(|| mod_info.get(&lower).cloned().unwrap_or_default(), |e| e.description.clone());
                     self.rows.push(ModRow { dat: name, enabled, installed: true, orderable: true, entry, subtitle });
                     seen.insert(lower);
                 }
@@ -107,30 +108,31 @@ impl ModsPage {
 
         let mods_dir = paths.ci_path("mods", None);
         if mods_dir.is_dir()
-            && let Ok(entries) = std::fs::read_dir(&mods_dir) {
-                let mut extra: Vec<_> = entries
-                    .flatten()
-                    .map(|e| e.path())
-                    .filter(|p| p.extension().map(|e| e.to_string_lossy().to_lowercase()) == Some("dat".to_string()))
-                    .collect();
-                extra.sort();
-                for p in extra {
-                    let name = p.file_name().unwrap().to_string_lossy().to_string();
-                    let lower = name.to_lowercase();
-                    if seen.contains(&lower) || lower == "f2_res.dat" {
-                        continue;
-                    }
-                    self.rows.push(ModRow {
-                        dat: name,
-                        enabled: false,
-                        installed: true,
-                        orderable: true,
-                        entry: None,
-                        subtitle: String::new(),
-                    });
-                    seen.insert(lower);
+            && let Ok(entries) = std::fs::read_dir(&mods_dir)
+        {
+            let mut extra: Vec<_> = entries
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.extension().map(|e| e.to_string_lossy().to_lowercase()) == Some("dat".to_string()))
+                .collect();
+            extra.sort();
+            for p in extra {
+                let name = p.file_name().unwrap().to_string_lossy().to_string();
+                let lower = name.to_lowercase();
+                if seen.contains(&lower) || lower == "f2_res.dat" {
+                    continue;
                 }
+                self.rows.push(ModRow {
+                    dat: name,
+                    enabled: false,
+                    installed: true,
+                    orderable: true,
+                    entry: None,
+                    subtitle: String::new(),
+                });
+                seen.insert(lower);
             }
+        }
 
         for entry in mod_catalog {
             if !entry.offered_for(campaign_id) {
@@ -179,8 +181,11 @@ impl ModsPage {
             }
             std::fs::copy(&path, &dest).map_err(|e| e.to_string())?;
         }
-        let lines: Vec<String> =
-            self.serialize().into_iter().map(|(name, enabled)| if enabled { name } else { format!(";{name}") }).collect();
+        let lines: Vec<String> = self
+            .serialize()
+            .into_iter()
+            .map(|(name, enabled)| if enabled { name } else { format!(";{name}") })
+            .collect();
         std::fs::write(&path, encode_latin1(&format!("{}\n", lines.join("\n")))).map_err(|e| e.to_string())?;
         self.initial = self.serialize();
         Ok(())
@@ -421,9 +426,7 @@ impl App {
             // A flat entry's `dat` can be dozens of filenames (HQ music's 31 tracks) - too
             // many to list - so name the entry and target folder instead of every file.
             let title = row.entry.as_ref().map_or_else(|| row.dat.clone(), |e| e.name.clone());
-            format!(
-                "Remove {title} from {dir}/? Files it replaced will be restored if a backup of them was kept."
-            )
+            format!("Remove {title} from {dir}/? Files it replaced will be restored if a backup of them was kept.")
         } else {
             let extra: Vec<String> = row.entry.as_ref().and_then(|e| e.ini.clone()).into_iter().collect();
             let listed = std::iter::once(row.dat.clone()).chain(extra.iter().cloned()).collect::<Vec<_>>().join(", ");

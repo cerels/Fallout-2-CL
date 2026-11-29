@@ -69,8 +69,7 @@ mod tests {
 
     #[test]
     fn force_campaign_on_windows_line_is_still_unverified() {
-        let (line, verified) =
-            format_launch_option(Path::new(r"C:\game\f2launcher.exe"), Some("ettu"), true);
+        let (line, verified) = format_launch_option(Path::new(r"C:\game\f2launcher.exe"), Some("ettu"), true);
         assert_eq!(line, "\"C:\\game\\f2launcher.exe\" --campaign=ettu %command%");
         assert!(!verified);
     }

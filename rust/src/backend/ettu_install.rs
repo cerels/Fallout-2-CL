@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use super::campaigns::{by_id, Campaign};
+use super::campaigns::{Campaign, by_id};
 use super::paths::Paths;
 
 const ETTU_REPO: &str = "rotators/Fo1in2";
@@ -45,10 +45,7 @@ fn state_path(paths: &Paths) -> PathBuf {
 /// bool `fallout1_data_extracted`) - mirrors Python's plain `dict` directly rather than
 /// introducing a typed struct for two ad hoc fields.
 pub fn load_ettu_state(paths: &Paths) -> BTreeMap<String, serde_json::Value> {
-    std::fs::read_to_string(state_path(paths))
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+    std::fs::read_to_string(state_path(paths)).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
 }
 
 pub fn save_ettu_state(paths: &Paths, state: &BTreeMap<String, serde_json::Value>) -> io::Result<()> {
@@ -116,9 +113,10 @@ fn top_level_folders(bytes: &[u8]) -> Result<HashSet<String>, String> {
     for i in 0..zip.len() {
         let name = zip.by_index(i).map_err(|e| e.to_string())?.name().to_string();
         if let Some(first) = name.split('/').next()
-            && !first.is_empty() {
-                top_level.insert(first.to_string());
-            }
+            && !first.is_empty()
+        {
+            top_level.insert(first.to_string());
+        }
     }
     Ok(top_level)
 }
@@ -172,19 +170,9 @@ struct CommandOutput {
 /// would let the child block on a full pipe until the timeout killed it - after it had already
 /// extracted most of the data. stdin is closed so a trailing `pause` in a .bat returns at once
 /// instead of waiting for a keypress no one can give (the launcher has no console).
-fn run_with_timeout(
-    program: &Path,
-    args: &[String],
-    cwd: &Path,
-    timeout: Duration,
-) -> Result<CommandOutput, String> {
+fn run_with_timeout(program: &Path, args: &[String], cwd: &Path, timeout: Duration) -> Result<CommandOutput, String> {
     let mut command = Command::new(program);
-    command
-        .args(args)
-        .current_dir(cwd)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    command.args(args).current_dir(cwd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     // The launcher is a GUI-subsystem app, so running undat.bat would otherwise flash up a
     // console window of its own.
     #[cfg(windows)]
@@ -460,9 +448,13 @@ mod tests {
         let script = PathBuf::from("/bin/sh");
         let loop_body = "i=0; while [ $i -lt 20000 ]; do \
                          echo extracting file number $i of many; echo warn $i >&2; i=$((i+1)); done";
-        let out =
-            run_with_timeout(&script, &["-c".to_string(), loop_body.to_string()], Path::new("/tmp"), Duration::from_secs(30))
-                .unwrap();
+        let out = run_with_timeout(
+            &script,
+            &["-c".to_string(), loop_body.to_string()],
+            Path::new("/tmp"),
+            Duration::from_secs(30),
+        )
+        .unwrap();
         assert!(out.success);
         assert_eq!(out.stdout.lines().count(), 20000);
         assert_eq!(out.stderr.lines().count(), 20000);

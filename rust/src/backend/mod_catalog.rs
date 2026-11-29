@@ -64,8 +64,7 @@ fn parse_catalog_entry(e: &toml::Value) -> Option<CatalogEntry> {
     let id = e.get("id")?.as_str()?.to_string();
     let name = e.get("name")?.as_str()?.to_string();
     let homepage = e.get("homepage")?.as_str()?.to_string();
-    let dat: Vec<String> =
-        e.get("dat")?.as_array()?.iter().filter_map(|v| v.as_str().map(str::to_string)).collect();
+    let dat: Vec<String> = e.get("dat")?.as_array()?.iter().filter_map(|v| v.as_str().map(str::to_string)).collect();
     Some(CatalogEntry {
         id,
         name,
@@ -76,9 +75,10 @@ fn parse_catalog_entry(e: &toml::Value) -> Option<CatalogEntry> {
         asset: e.get("asset").and_then(|v| v.as_str()).unwrap_or("*.zip").to_string(),
         raw: e.get("raw").and_then(|v| v.as_str()).map(str::to_string),
         ini: e.get("ini").and_then(|v| v.as_str()).map(str::to_string),
-        campaigns: e
-            .get("campaigns")
-            .and_then(|v| v.as_array()).map_or_else(|| vec!["ce".to_string()], |a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()),
+        campaigns: e.get("campaigns").and_then(|v| v.as_array()).map_or_else(
+            || vec!["ce".to_string()],
+            |a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect(),
+        ),
         extract_to: e.get("extract_to").and_then(|v| v.as_str()).map(str::to_string),
     })
 }
@@ -119,10 +119,8 @@ pub fn resolve_download(entry: &CatalogEntry) -> Result<ResolvedDownload, String
     if let Some(raw) = &entry.raw {
         return Ok(ResolvedDownload { url: raw.clone(), filename: entry.dat[0].clone(), version: None });
     }
-    let github = entry
-        .github
-        .as_deref()
-        .ok_or_else(|| format!("{}: catalog entry has neither github nor raw", entry.name))?;
+    let github =
+        entry.github.as_deref().ok_or_else(|| format!("{}: catalog entry has neither github nor raw", entry.name))?;
     let api_url = format!("https://api.github.com/repos/{github}/releases/latest");
     let body = super::http::get_json(&api_url, std::time::Duration::from_secs(20))?;
     pick_release_asset(&body, &entry.asset, &entry.name)
@@ -143,8 +141,7 @@ fn pick_release_asset(
     for asset in &assets {
         let name = asset.get("name").and_then(|v| v.as_str()).unwrap_or("");
         if fnmatch_simple(&pattern, &name.to_lowercase()) {
-            let url =
-                asset.get("browser_download_url").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let url = asset.get("browser_download_url").and_then(|v| v.as_str()).unwrap_or("").to_string();
             return Ok(ResolvedDownload { url, filename: name.to_string(), version });
         }
     }
@@ -333,13 +330,8 @@ fn extract_mods_from_zip(bytes: &[u8], mods_dir: &Path, entry_name: &str) -> Res
         if file.is_dir() {
             continue;
         }
-        let parts: Vec<String> = file
-            .name()
-            .replace('\\', "/")
-            .split('/')
-            .filter(|p| !p.is_empty())
-            .map(str::to_string)
-            .collect();
+        let parts: Vec<String> =
+            file.name().replace('\\', "/").split('/').filter(|p| !p.is_empty()).map(str::to_string).collect();
         if parts.is_empty() || parts[0].to_lowercase() != "mods" || parts.len() < 2 {
             continue;
         }
@@ -388,11 +380,8 @@ pub fn delete_mod_files(paths: &Paths, dat_name: &str, extra: &[String]) -> Vec<
 /// Add `dat_name` to `mods_order.txt`, enabled, unless it's already listed.
 pub fn enable_mod_file(paths: &Paths, dat_name: &str) -> io::Result<()> {
     let path = paths.ci_path("mods/mods_order.txt", None);
-    let mut lines = if path.is_file() {
-        super::ini_file::split_lines(&decode_latin1(&std::fs::read(&path)?))
-    } else {
-        Vec::new()
-    };
+    let mut lines =
+        if path.is_file() { super::ini_file::split_lines(&decode_latin1(&std::fs::read(&path)?)) } else { Vec::new() };
     if lines.iter().any(|ln| matches_mod_line(ln, dat_name)) {
         return Ok(());
     }
@@ -402,8 +391,7 @@ pub fn enable_mod_file(paths: &Paths, dat_name: &str) -> io::Result<()> {
 
 /// True if `line` (possibly commented-out with `;`/`#`) names `dat_name`, ignoring case.
 fn matches_mod_line(line: &str, dat_name: &str) -> bool {
-    line.chars().filter(|c| *c != ';' && *c != '#').collect::<String>().trim().to_lowercase()
-        == dat_name.to_lowercase()
+    line.chars().filter(|c| *c != ';' && *c != '#').collect::<String>().trim().to_lowercase() == dat_name.to_lowercase()
 }
 
 fn decode_latin1(bytes: &[u8]) -> String {
@@ -478,21 +466,19 @@ mod tests {
 
     #[test]
     fn parse_catalog_entry_skips_entries_missing_a_required_field() {
-        let missing_homepage: toml::Value =
-            r#"id = "x"
+        let missing_homepage: toml::Value = r#"id = "x"
                name = "X"
                dat = ["x.dat"]"#
-                .parse()
-                .unwrap();
+            .parse()
+            .unwrap();
         assert!(parse_catalog_entry(&missing_homepage).is_none());
 
-        let complete: toml::Value =
-            r#"id = "x"
+        let complete: toml::Value = r#"id = "x"
                name = "X"
                homepage = "https://example.com"
                dat = ["x.dat"]"#
-                .parse()
-                .unwrap();
+            .parse()
+            .unwrap();
         assert!(parse_catalog_entry(&complete).is_some());
     }
 
@@ -592,10 +578,7 @@ mod tests {
         }
 
         extract_mods_from_zip(&buf, tmp.path(), "Something").unwrap();
-        assert_eq!(
-            std::fs::read(tmp.path().join("sub").join("thing.dat")).unwrap(),
-            b"nested contents"
-        );
+        assert_eq!(std::fs::read(tmp.path().join("sub").join("thing.dat")).unwrap(), b"nested contents");
     }
 
     #[test]

@@ -31,13 +31,41 @@ jobs:
             libxkbcommon-dev libwayland-dev
 
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
 
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
 
-      - name: Check
-        run: cargo check --locked --all-targets
+      # Lint policy lives in Cargo.toml's [lints] table and rustfmt.toml - see
+      # docs/adr/0013-strict-clippy.md. Any warning fails the build.
+      - name: Format
+        run: cargo fmt --check
+
+      - name: Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
 
       - name: Test
         run: cargo test --locked
+
+  # Lints the #[cfg(windows)] / #[cfg(target_os = "macos")] code the Linux job never compiles.
+  clippy-other-os:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+
+      - name: Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
