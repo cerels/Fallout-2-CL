@@ -7,6 +7,8 @@
 use std::io::Read;
 use std::time::Duration;
 
+use super::log;
+
 /// How long a download may go without receiving a single byte before it's abandoned.
 pub const DOWNLOAD_STALL_TIMEOUT: Duration = Duration::from_mins(1);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -21,9 +23,12 @@ pub fn get_bytes(url: &str, stall_timeout: Duration) -> Result<Vec<u8>, String> 
         .timeout_read(stall_timeout)
         .timeout_write(stall_timeout)
         .build();
-    let resp = agent.get(url).set("User-Agent", "f2launcher").call().map_err(|e| e.to_string())?;
+    log::info(format_args!("download: GET {url}"));
+    let resp = agent.get(url).set("User-Agent", "f2launcher").call().map_err(|e| failed(url, &e))?;
+    let status = resp.status();
     let mut bytes = Vec::new();
-    resp.into_reader().read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+    resp.into_reader().read_to_end(&mut bytes).map_err(|e| failed(url, &e))?;
+    log::info(format_args!("download: {url} -> HTTP {status}, {} bytes", bytes.len()));
     Ok(bytes)
 }
 
@@ -33,13 +38,20 @@ pub fn has_zip_extension(name: &str) -> bool {
 }
 
 pub fn get_json(url: &str, timeout: Duration) -> Result<serde_json::Value, String> {
-    ureq::get(url)
-        .set("User-Agent", "f2launcher")
-        .timeout(timeout)
-        .call()
-        .map_err(|e| e.to_string())?
-        .into_json()
-        .map_err(|e| e.to_string())
+    log::info(format_args!("request: GET {url}"));
+    let resp = ureq::get(url).set("User-Agent", "f2launcher").timeout(timeout).call().map_err(|e| failed(url, &e))?;
+    let status = resp.status();
+    let value = resp.into_json().map_err(|e| failed(url, &e))?;
+    log::info(format_args!("request: {url} -> HTTP {status}"));
+    Ok(value)
+}
+
+/// Logs a failed request with its URL (the error text alone often doesn't say which one) and
+/// returns the error text unchanged for the caller's dialog.
+fn failed(url: &str, e: &dyn std::fmt::Display) -> String {
+    let message = e.to_string();
+    log::warning(format_args!("request failed: {url}: {message}"));
+    message
 }
 
 #[cfg(test)]

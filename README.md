@@ -119,9 +119,21 @@ a specific campaign from a different game's Steam entry):
 | `--ui` | Always show the launcher window |
 | `--no-ui` | Skip the window and start the game directly |
 | `--campaign=<id>` | Force a specific campaign for this launch (`ce`, `ettu`, `sonora`, `nevada`) |
+| `--log` | Also write this session's diagnostics log to `launcher.log` next to the launcher |
 
 Whether the window appears by default, and what happens when it's skipped, can also be set from
 the launcher's own Launcher page. The flags above just override that for one launch.
+
+## Reporting a bug
+
+Open the launcher's **Launcher** page and use **Save log…** (or **Copy log**) in the
+"Bug reports" card, then attach that to your report. It lists what the launcher did this session:
+downloads, installs, errors, and how the game was started. Nothing is written to disk unless you
+ask for it.
+
+If the launcher closes before you can save the log, or the game won't start, run it once with
+`--log`: it then writes `launcher.log` next to the launcher as it goes. If the launcher ever
+crashes, a `launcher-crash.log` appears there too.
 
 ## Supported campaigns and mods
 

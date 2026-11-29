@@ -7,6 +7,7 @@
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use crate::backend::campaigns::{Campaign, activate};
+use crate::backend::log;
 use crate::backend::paths::{Paths, SharedPaths};
 
 /// Build a fresh, campaign-activated `Paths` for a background job. A job closure must be
@@ -39,6 +40,21 @@ pub enum JobOutcome {
     LauncherUpdateCheck(Option<String>),
 }
 
+impl JobOutcome {
+    /// The raw error text, if this job failed - logged before the UI rewrites it into
+    /// friendlier copy (`gui::errors::friendly`), so a bug report keeps the real cause.
+    fn error(&self) -> Option<&str> {
+        match self {
+            JobOutcome::CeInstall(Err(e))
+            | JobOutcome::CampaignInstall(_, Err(e))
+            | JobOutcome::Fallout1Extract(Err(e))
+            | JobOutcome::RpuInstall(Err(e))
+            | JobOutcome::ModInstall(_, Err(e)) => Some(e),
+            _ => None,
+        }
+    }
+}
+
 pub struct Jobs {
     tx: Sender<JobOutcome>,
     rx: Receiver<JobOutcome>,
@@ -65,11 +81,21 @@ impl Jobs {
         let tx = self.tx.clone();
         let stage_tx = self.stage_tx.clone();
         let key = key.into();
+        log::info(format_args!("job {key}: started"));
         std::thread::spawn(move || {
-            let report = move |stage: &str| {
-                let _ = stage_tx.send((key.clone(), stage.to_string()));
+            let report = {
+                let key = key.clone();
+                move |stage: &str| {
+                    log::info(format_args!("job {key}: {stage}"));
+                    let _ = stage_tx.send((key.clone(), stage.to_string()));
+                }
             };
-            let _ = tx.send(work(&report));
+            let outcome = work(&report);
+            match outcome.error() {
+                Some(e) => log::error(format_args!("job {key}: failed: {e}")),
+                None => log::info(format_args!("job {key}: finished")),
+            }
+            let _ = tx.send(outcome);
         });
     }
 

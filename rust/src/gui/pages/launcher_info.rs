@@ -1,12 +1,14 @@
 //! The Launcher page: its own settings (the "Launcher" schema page - show this launcher at
 //! startup, what to do when it's skipped) plus file shortcuts, install info, and the Steam
-//! launch-options line. Ported from `gui/launcher_page.py`.
+//! launch-options line, and the diagnostics log export for bug reports. Ported from
+//! `gui/launcher_page.py`.
 
 use eframe::egui;
 
 use crate::backend::ce_install::{load_ce_state, needs_ce_install};
 use crate::backend::ini_file::IniFile;
 use crate::backend::launch_option::steam_launch_option;
+use crate::backend::log;
 use crate::gui::app::App;
 use crate::gui::open::open_path;
 use crate::gui::theme;
@@ -85,6 +87,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     });
     ui.add_space(12.0);
 
+    diagnostics_card(app, ui);
+    ui.add_space(12.0);
+
     card(ui, "Steam launch options", |ui| {
         ui.label(
             egui::RichText::new(
@@ -111,4 +116,66 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             );
         }
     });
+}
+
+/// Export of the in-memory diagnostics log (`backend::log`), so a bug report can include
+/// what the launcher did - nothing is written to disk unless the player asks here, starts
+/// the launcher with `--log`, or it crashes. See `docs/adr/0014-on-demand-diagnostics-log.md`.
+fn diagnostics_card(app: &mut App, ui: &mut egui::Ui) {
+    card(ui, "Bug reports", |ui| {
+        ui.label(
+            egui::RichText::new(
+                "Reporting a problem? Save the launcher's log and attach it to your report. It lists \
+                 what the launcher did this session (downloads, installs, errors, how the game was \
+                 started) and includes your folder paths, but nothing else about your PC.",
+            )
+            .color(theme::MUTED),
+        );
+        ui.add_space(6.0);
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("Save log\u{2026}").clicked() {
+                save_log(app);
+            }
+            if ui.button("Copy log").on_hover_text("Copy the log to the clipboard, to paste it into a report").clicked()
+            {
+                ui.ctx().copy_text(log::report());
+            }
+            let crash = app.paths.launcher_dir().join(log::CRASH_FILE);
+            if crash.is_file() && ui.button("Open crash log").on_hover_text(crash.display().to_string()).clicked() {
+                open_path(&crash);
+            }
+        });
+        ui.add_space(4.0);
+        ui.label(
+            egui::RichText::new(format!(
+                "If the launcher closes before you can save the log, or the game won't start, run it \
+                 once with --log: it then writes {} next to the launcher as it goes. If it ever \
+                 crashes, {} appears there too.",
+                log::LOG_FILE,
+                log::CRASH_FILE
+            ))
+            .color(theme::MUTED)
+            .small(),
+        );
+    });
+}
+
+fn save_log(app: &mut App) {
+    let Some(path) = rfd::FileDialog::new()
+        .set_title("Save diagnostics log")
+        .set_file_name(log::suggested_file_name())
+        .add_filter("Text", &["txt"])
+        .save_file()
+    else {
+        return;
+    };
+    match std::fs::write(&path, log::report()) {
+        Ok(()) => {
+            log::info(format_args!("diagnostics log saved to {}", path.display()));
+            app.info_dialog = Some(("Log saved".to_string(), format!("Saved to {}", path.display())));
+        }
+        Err(e) => {
+            app.error_dialog = Some(("Couldn't save the log".to_string(), format!("{}: {e}", path.display())));
+        }
+    }
 }
