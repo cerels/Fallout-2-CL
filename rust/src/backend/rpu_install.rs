@@ -77,8 +77,7 @@ pub fn is_installed(paths: &Paths) -> bool {
 pub fn load_rpu_companions(paths: &Paths) -> Vec<String> {
     load_rpu_state(paths)
         .get("companions")
-        .map(|s| s.split(',').filter(|f| !f.is_empty()).map(str::to_string).collect())
-        .unwrap_or_default()
+        .map_or_default(|s| s.split(',').filter(|f| !f.is_empty()).map(str::to_string).collect())
 }
 
 /// Every filename RPU owns and that must never show up as its own row on the Mods page: its
@@ -462,7 +461,7 @@ mod tests {
     fn load_rpu_companions_is_empty_before_rpu_is_installed() {
         let tmp = tempfile::tempdir().unwrap();
         let paths = Paths::new(tmp.path().to_path_buf());
-        assert!(load_rpu_companions(&paths).is_empty());
+        assert_eq!(load_rpu_companions(&paths), Vec::<String>::new());
     }
 
     #[test]

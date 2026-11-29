@@ -14,6 +14,9 @@ Decision: lint and format strictly, and make CI fail on any violation.
   restriction lints: no `dbg!`/`todo!`/`unimplemented!`, no `println!`/`eprintln!` outside
   `backend::log` (the one sanctioned stderr channel), and no `#[allow]`.
 - CI runs `cargo clippy --locked --all-targets -- -D warnings` and `cargo fmt --check`.
+- CI uses the latest stable toolchain on purpose; the version is not pinned. New Rust releases
+  add lints, and when CI goes red because of one, the fix is to adapt the code, not to pin an
+  older toolchain or silence the lint.
 - `rustfmt.toml` pins `max_width = 120` and `use_small_heuristics = "Max"`. That's the style the
   code was already written in, so adopting it reformatted the least.
 
