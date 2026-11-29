@@ -106,7 +106,7 @@ fn read_save_header(slot: u32, dat_path: &Path) -> Option<SaveGame> {
     let map_name = strip_extension(&cstr(&head[115..131]));
     // Months are 1-based in the save; anything outside 1..=12 means no in-game date to show.
     let month_name = usize::try_from(month).ok().and_then(|m| MONTHS.get(m.checked_sub(1)?));
-    let game_date = month_name.map(|name| format!("{day} {name} {year}")).unwrap_or_default();
+    let game_date = month_name.map_or_default(|name| format!("{day} {name} {year}"));
     let thumbnail = if head.len() == needed { Some(head[131..].to_vec()) } else { None };
     let mtime = dat_path.metadata().and_then(|m| m.modified()).unwrap_or(SystemTime::UNIX_EPOCH);
 

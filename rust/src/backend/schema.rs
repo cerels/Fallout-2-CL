@@ -460,7 +460,7 @@ fn add_schema_doc(cat: &mut Catalog, paths: &Paths, name: &str, is_core: bool, d
     let mods = doc.get("mod").and_then(|v| v.as_array()).cloned().unwrap_or_default();
     for m in &mods {
         if let Some(desc) = m.get("description") {
-            let dat = m.get("dat").map(value_to_string).unwrap_or_default().to_lowercase();
+            let dat = m.get("dat").map_or_default(value_to_string).to_lowercase();
             cat.mod_info.insert(dat, value_to_string(desc));
         }
     }
@@ -469,7 +469,7 @@ fn add_schema_doc(cat: &mut Catalog, paths: &Paths, name: &str, is_core: bool, d
             .and_then(|v| v.as_table())
             .is_some_and(|files| files.values().any(|rel| paths.ci_path(&value_to_string(rel), None).is_file()))
     } else {
-        mods.iter().any(|m| paths.mod_installed(&m.get("dat").map(value_to_string).unwrap_or_default()))
+        mods.iter().any(|m| paths.mod_installed(&m.get("dat").map_or_default(value_to_string)))
     };
     if installed
         && doc.get("headline").is_some_and(truthy)
@@ -480,15 +480,15 @@ fn add_schema_doc(cat: &mut Catalog, paths: &Paths, name: &str, is_core: bool, d
 
     if let Some(defaults_from) = doc.get("defaults_from").and_then(|v| v.as_table()) {
         for (fid, src) in defaults_from {
-            let dat = src.get("dat").map(value_to_string).unwrap_or_default();
-            let path = src.get("path").map(value_to_string).unwrap_or_default();
+            let dat = src.get("dat").map_or_default(value_to_string);
+            let path = src.get("path").map_or_default(value_to_string);
             cat.defaults_from.insert(fid.clone(), (dat, path));
         }
     }
 
     let doc_page_name = doc.get("page").and_then(|v| v.as_str());
     let doc_intro = doc.get("intro").and_then(|v| v.as_str());
-    let groups = doc.get("group").and_then(|v| v.as_array()).map(Vec::as_slice).unwrap_or_default();
+    let groups = doc.get("group").and_then(|v| v.as_array()).map_or_default(Vec::as_slice);
     for (gi, group) in groups.iter().enumerate() {
         let page_name = group
             .get("page")
@@ -506,7 +506,7 @@ fn add_schema_doc(cat: &mut Catalog, paths: &Paths, name: &str, is_core: bool, d
         let settings = page.group(group_name);
         // Collected separately: `settings` still borrows `cat` (via `page`) at this point.
         let mut group_errors = Vec::new();
-        let setting_list = group.get("setting").and_then(|v| v.as_array()).map(Vec::as_slice).unwrap_or_default();
+        let setting_list = group.get("setting").and_then(|v| v.as_array()).map_or_default(Vec::as_slice);
         for (si, data) in setting_list.iter().enumerate() {
             let where_ = format!("{name} group {} setting {}", gi + 1, si + 1);
             match setting_from_toml(data, group, &where_, !is_core) {
