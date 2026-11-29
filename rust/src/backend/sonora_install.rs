@@ -172,7 +172,7 @@ fn extract_sonora_release(archive_bytes: &[u8], paths: &Paths, root: &Path) -> R
 pub fn install_sonora(paths: &Paths, on_stage: &dyn Fn(&str)) -> Result<(), String> {
     let root = sonora_root(paths);
     let (url, _filename, version) = resolve_sonora_download()?;
-    let bytes = super::http::get_bytes(&url, Duration::from_secs(600))?;
+    let bytes = super::http::get_bytes(&url, super::http::DOWNLOAD_STALL_TIMEOUT)?;
     on_stage("Installing\u{2026}");
 
     extract_sonora_release(&bytes, paths, &root)?;

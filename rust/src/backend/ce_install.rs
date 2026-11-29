@@ -199,7 +199,7 @@ fn extract_members(
 pub fn install_ce(paths: &Paths, on_stage: &dyn Fn(&str)) -> Result<(), String> {
     let asset = asset_for_platform()?;
     let (url, filename, published_at) = resolve_ce_download()?;
-    let bytes = super::http::get_bytes(&url, Duration::from_secs(120))?;
+    let bytes = super::http::get_bytes(&url, super::http::DOWNLOAD_STALL_TIMEOUT)?;
     on_stage("Installing\u{2026}");
 
     let wanted: HashSet<&str> = [asset.bin_name, "ce.dat"].into_iter().collect();

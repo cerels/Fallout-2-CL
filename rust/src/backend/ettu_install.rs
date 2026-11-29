@@ -130,7 +130,7 @@ fn top_level_folders(bytes: &[u8]) -> Result<HashSet<String>, String> {
 pub fn install_ettu(paths: &Paths, on_stage: &dyn Fn(&str)) -> Result<(), String> {
     let campaign = campaign();
     let (url, _filename, version) = resolve_ettu_download()?;
-    let bytes = super::http::get_bytes(&url, Duration::from_secs(600))?;
+    let bytes = super::http::get_bytes(&url, super::http::DOWNLOAD_STALL_TIMEOUT)?;
     on_stage("Installing\u{2026}");
 
     let top_level = top_level_folders(&bytes)?;
@@ -167,10 +167,12 @@ struct CommandOutput {
     stderr: String,
 }
 
-/// Runs `program` and waits up to `timeout`, killing it if it runs longer. Reads stdout/
-/// stderr only after the process exits - fine for a script that prints a few status lines,
-/// which is all `undat.sh`/`undat.bat` ever do; a chattier child could in principle fill its pipe
-/// buffer and stall before then, but that's not a shape this script takes.
+/// Runs `program` and waits up to `timeout`, killing it if it runs longer. stdout/stderr are
+/// drained on background threads *while* the child runs: the extractor can print a line per
+/// file it unpacks, and Windows pipe buffers are only a few KB, so reading them only after exit
+/// would let the child block on a full pipe until the timeout killed it - after it had already
+/// extracted most of the data. stdin is closed so a trailing `pause` in a .bat returns at once
+/// instead of waiting for a keypress no one can give (the launcher has no console).
 fn run_with_timeout(
     program: &Path,
     args: &[String],
@@ -178,7 +180,12 @@ fn run_with_timeout(
     timeout: Duration,
 ) -> Result<CommandOutput, String> {
     let mut command = Command::new(program);
-    command.args(args).current_dir(cwd).stdout(Stdio::piped()).stderr(Stdio::piped());
+    command
+        .args(args)
+        .current_dir(cwd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     // The launcher is a GUI-subsystem app, so running undat.bat would otherwise flash up a
     // console window of its own.
     #[cfg(windows)]
@@ -187,19 +194,15 @@ fn run_with_timeout(
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         command.creation_flags(CREATE_NO_WINDOW);
     }
-    let mut child = command.spawn().map_err(|e| e.to_string())?;
+    let mut child = spawn_retrying_text_file_busy(&mut command)?;
+    let stdout_reader = drain_on_thread(child.stdout.take());
+    let stderr_reader = drain_on_thread(child.stderr.take());
 
     let deadline = std::time::Instant::now() + timeout;
     loop {
         if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
-            let mut stdout = String::new();
-            let mut stderr = String::new();
-            if let Some(mut out) = child.stdout.take() {
-                let _ = out.read_to_string(&mut stdout);
-            }
-            if let Some(mut err) = child.stderr.take() {
-                let _ = err.read_to_string(&mut stderr);
-            }
+            let stdout = stdout_reader.join().unwrap_or_default();
+            let stderr = stderr_reader.join().unwrap_or_default();
             return Ok(CommandOutput { success: status.success(), stdout, stderr });
         }
         if std::time::Instant::now() >= deadline {
@@ -209,6 +212,35 @@ fn run_with_timeout(
         }
         std::thread::sleep(Duration::from_millis(50));
     }
+}
+
+/// `Command::spawn`, retried briefly on Linux's ETXTBSY ("Text file busy"): a script that was
+/// just written can transiently fail to exec while another thread's fork still holds the write
+/// handle open. Mostly bites parallel tests, but costs nothing to tolerate.
+fn spawn_retrying_text_file_busy(command: &mut Command) -> Result<std::process::Child, String> {
+    const ETXTBSY: i32 = 26;
+    let mut attempts = 0;
+    loop {
+        match command.spawn() {
+            Err(e) if cfg!(target_os = "linux") && e.raw_os_error() == Some(ETXTBSY) && attempts < 20 => {
+                attempts += 1;
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            other => return other.map_err(|e| e.to_string()),
+        }
+    }
+}
+
+/// Reads a child's pipe to EOF on its own thread, returning everything it wrote (lossily
+/// decoded - the extractor's output is only ever shown as an error message).
+fn drain_on_thread<R: Read + Send + 'static>(pipe: Option<R>) -> std::thread::JoinHandle<String> {
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        if let Some(mut pipe) = pipe {
+            let _ = pipe.read_to_end(&mut bytes);
+        }
+        String::from_utf8_lossy(&bytes).into_owned()
+    })
 }
 
 /// Et Tu's command-line extractor for this OS: `undat.sh` (runs `utils/dat3`) everywhere
@@ -242,7 +274,9 @@ pub fn extract_fallout1_data(paths: &Paths, master_dat: &Path) -> Result<(), Str
         &script,
         &[master_dat.to_string_lossy().to_string()],
         &root,
-        Duration::from_secs(300),
+        // Generous: unpacking MASTER.DAT is disk-bound and slow on HDDs / under antivirus
+        // scanning. The timeout is only a backstop against a truly hung extractor.
+        Duration::from_secs(1800),
     )?;
     if !output.success {
         let message = [&output.stdout, &output.stderr]
@@ -417,6 +451,37 @@ mod tests {
         .unwrap();
         assert!(!out.success);
         assert_eq!(out.stdout.trim(), "hello");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn run_with_timeout_does_not_stall_on_lots_of_output() {
+        // ~1 MB of output - far more than any pipe buffer. If the pipes weren't drained while
+        // the child runs, it would block on write and this would hit the timeout.
+        let script = PathBuf::from("/bin/sh");
+        let loop_body = "i=0; while [ $i -lt 20000 ]; do \
+                         echo extracting file number $i of many; echo warn $i >&2; i=$((i+1)); done";
+        let out =
+            run_with_timeout(&script, &["-c".to_string(), loop_body.to_string()], Path::new("/tmp"), Duration::from_secs(30))
+                .unwrap();
+        assert!(out.success);
+        assert_eq!(out.stdout.lines().count(), 20000);
+        assert_eq!(out.stderr.lines().count(), 20000);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn run_with_timeout_gives_the_child_no_stdin() {
+        // Stand-in for a .bat ending in `pause`: a read from stdin must hit EOF at once.
+        let script = PathBuf::from("/bin/sh");
+        let out = run_with_timeout(
+            &script,
+            &["-c".to_string(), "read line; echo done".to_string()],
+            Path::new("/tmp"),
+            Duration::from_secs(5),
+        )
+        .unwrap();
+        assert_eq!(out.stdout.trim(), "done");
     }
 
     #[test]

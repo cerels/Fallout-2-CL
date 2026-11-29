@@ -207,7 +207,7 @@ pub fn check_for_update(paths: &Paths, entry: &CatalogEntry) -> Option<String> {
 /// `docs/adr/0006-indeterminate-download-progress.md`.
 pub fn install_catalog_entry(paths: &Paths, entry: &CatalogEntry, on_stage: &dyn Fn(&str)) -> Result<(), String> {
     let resolved = resolve_download(entry)?;
-    let bytes = super::http::get_bytes(&resolved.url, std::time::Duration::from_secs(60))?;
+    let bytes = super::http::get_bytes(&resolved.url, super::http::DOWNLOAD_STALL_TIMEOUT)?;
     on_stage("Installing\u{2026}");
 
     if let Some(target) = &entry.extract_to {

@@ -149,7 +149,7 @@ fn extract_nevada_release(archive_bytes: &[u8], paths: &Paths, root: &Path) -> R
 pub fn install_nevada(paths: &Paths, on_stage: &dyn Fn(&str)) -> Result<(), String> {
     let root = nevada_root(paths);
     let (url, _filename, version) = resolve_nevada_download()?;
-    let bytes = super::http::get_bytes(&url, Duration::from_secs(600))?;
+    let bytes = super::http::get_bytes(&url, super::http::DOWNLOAD_STALL_TIMEOUT)?;
     on_stage("Installing\u{2026}");
 
     extract_nevada_release(&bytes, paths, &root)?;

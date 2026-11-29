@@ -7,9 +7,21 @@
 use std::io::Read;
 use std::time::Duration;
 
-pub fn get_bytes(url: &str, timeout: Duration) -> Result<Vec<u8>, String> {
-    let resp =
-        ureq::get(url).set("User-Agent", "f2launcher").timeout(timeout).call().map_err(|e| e.to_string())?;
+/// How long a download may go without receiving a single byte before it's abandoned.
+pub const DOWNLOAD_STALL_TIMEOUT: Duration = Duration::from_secs(60);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Download `url`'s body. `stall_timeout` bounds how long any single read may wait for data,
+/// *not* the whole transfer: campaign releases are hundreds of MB, and on a slower connection
+/// an overall deadline killed downloads that were progressing fine. A dead connection still
+/// fails within `stall_timeout`.
+pub fn get_bytes(url: &str, stall_timeout: Duration) -> Result<Vec<u8>, String> {
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(CONNECT_TIMEOUT)
+        .timeout_read(stall_timeout)
+        .timeout_write(stall_timeout)
+        .build();
+    let resp = agent.get(url).set("User-Agent", "f2launcher").call().map_err(|e| e.to_string())?;
     let mut bytes = Vec::new();
     resp.into_reader().read_to_end(&mut bytes).map_err(|e| e.to_string())?;
     Ok(bytes)
