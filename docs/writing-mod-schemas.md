@@ -6,8 +6,8 @@ from, in this order,
 
 | Location | Contents |
 |---|---|
-| `rust/schemas/*.toml` | Core: baked into the binary, Fallout 2 CE engine settings only |
-| `rust/schemas/mods/*.toml` | Baked-in schemas for popular mods, shown once that mod's files are installed |
+| `schemas/*.toml` | Core: baked into the binary, Fallout 2 CE engine settings only |
+| `schemas/mods/*.toml` | Baked-in schemas for popular mods, shown once that mod's files are installed |
 | `mods/*.schema.toml` | Schemas shipped by mods themselves, read from disk at runtime |
 
 ## Without a schema
@@ -80,4 +80,4 @@ for a `schema error: ...` line printed to stderr if your page isn't showing up t
 
 Bundled mod schemas today: Restoration Project, Unofficial Patch, FO2Tweaks, Party Orders,
 sfall's `sfall-mods.ini`, and NPC Armor. If yours is popular enough to be worth bundling rather
-than shipped with your own mod, open a PR adding it under `rust/schemas/mods/`.
+than shipped with your own mod, open a PR adding it under `schemas/mods/`.
