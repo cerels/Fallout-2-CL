@@ -11,6 +11,7 @@ use eframe::egui;
 use crate::backend::campaigns::{activate, active_campaign, by_id, save_last_campaign_id, Campaign, CAMPAIGNS};
 use crate::backend::ce_install::{install_ce, needs_ce_install};
 use crate::backend::launch::launcher_prefs;
+use crate::backend::log;
 use crate::backend::mod_catalog::{load_mod_catalog, CatalogEntry};
 use crate::backend::paths::SharedPaths;
 use crate::backend::rpu_install::delete_rpu;
@@ -112,6 +113,21 @@ fn build_nav(catalog: &Catalog, campaign: &Campaign) -> Vec<NavEntry> {
     nav
 }
 
+/// What the player chose to launch, handed back to `main` once the window has closed: the
+/// launch mode and, when loading a save, its slot number.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LaunchRequest {
+    pub mode: String,
+    pub slot: Option<u32>,
+}
+
+/// Where `App` leaves its `LaunchRequest` for `main` to pick up after the event loop ends.
+pub type LaunchSlot = Rc<RefCell<Option<LaunchRequest>>>;
+
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "top-level UI state: each flag is an independent piece of the app's state"
+)]
 pub struct App {
     pub(crate) paths: SharedPaths,
     pub(crate) campaign: &'static Campaign,
@@ -146,15 +162,15 @@ pub struct App {
     pub(crate) error_dialog: Option<(String, String)>,
     pub(crate) info_dialog: Option<(String, String)>,
     want_close: bool,
-    launch_result: Rc<RefCell<Option<(String, Option<u32>)>>>,
+    launch_result: LaunchSlot,
 }
 
 impl App {
-    pub fn new(paths: SharedPaths, launch_result: Rc<RefCell<Option<(String, Option<u32>)>>>) -> Self {
+    pub fn new(paths: SharedPaths, launch_result: LaunchSlot) -> Self {
         let campaign = active_campaign(&paths);
         let catalog = load_catalog(&paths);
         for err in &catalog.errors {
-            eprintln!("schema error: {err}");
+            log::warning(format_args!("schema error: {err}"));
         }
         let mod_catalog = load_mod_catalog();
         let store = Store::new(&paths, catalog);
@@ -210,7 +226,7 @@ impl App {
 
         let catalog = load_catalog(&self.paths);
         for err in &catalog.errors {
-            eprintln!("schema error: {err}");
+            log::warning(format_args!("schema error: {err}"));
         }
         self.mod_catalog = load_mod_catalog();
         self.store = Store::new(&self.paths, catalog);
@@ -330,12 +346,11 @@ impl App {
             self.go_to_campaigns();
             return;
         }
-        if self.dirty_count() > 0 {
-            if let Err(e) = self.save_all() {
+        if self.dirty_count() > 0
+            && let Err(e) = self.save_all() {
                 self.error_dialog = Some(("Couldn't save settings".to_string(), super::errors::friendly(&e)));
                 return;
             }
-        }
         if self.campaign.id == "ce" && needs_ce_install(&self.paths) {
             self.pending_confirm = Some(PendingConfirm {
                 title: "Install Fallout 2 CE".to_string(),
@@ -347,19 +362,19 @@ impl App {
             return;
         }
         if !self.paths.game_bin().is_file() {
-            if !self.campaign.is_installed(&self.paths) {
+            if self.campaign.is_installed(&self.paths) {
+                self.error_dialog =
+                    Some(("Game not found".to_string(), format!("{} is missing.", self.paths.game_bin().display())));
+            } else {
                 self.info_dialog = Some((
                     "Not installed".to_string(),
                     format!("{} isn't installed yet - use the Campaigns page.", self.campaign.name),
                 ));
                 self.go_to_campaigns();
-            } else {
-                self.error_dialog =
-                    Some(("Game not found".to_string(), format!("{} is missing.", self.paths.game_bin().display())));
             }
             return;
         }
-        *self.launch_result.borrow_mut() = Some((self.play.mode.clone(), self.play.slot));
+        *self.launch_result.borrow_mut() = Some(LaunchRequest { mode: self.play.mode.clone(), slot: self.play.slot });
         self.want_close = true;
     }
 
@@ -384,7 +399,7 @@ impl App {
                 self.needs_reload = true;
             }
             ConfirmAction::DeleteMod { dat, extra, catalog_id, extract_to } => {
-                pages::mods::delete_mod_now(self, &dat, &extra, catalog_id, extract_to)
+                pages::mods::delete_mod_now(self, &dat, &extra, catalog_id, extract_to);
             }
         }
     }
@@ -399,7 +414,7 @@ impl App {
                         self.info_dialog = Some((
                             "Fallout 2 CE installed".to_string(),
                             "Fallout 2 CE is installed. Press Play when you're ready.".to_string(),
-                        ))
+                        ));
                     }
                     Err(e) => self.error_dialog = Some(("Install failed".to_string(), super::errors::friendly(&e))),
                 }
@@ -408,7 +423,7 @@ impl App {
                 self.campaigns_busy.remove(id);
                 self.job_stages.remove(id);
                 if let Err(e) = result {
-                    let name = by_id(id).map(|c| c.name).unwrap_or(id);
+                    let name = by_id(id).map_or(id, |c| c.name);
                     self.error_dialog = Some(("Install failed".to_string(), format!("{name}: {}", super::errors::friendly(&e))));
                 }
             }
@@ -420,7 +435,7 @@ impl App {
                         self.info_dialog = Some((
                             "Fallout 1 data extracted".to_string(),
                             "Done - Et Tu is ready to play.".to_string(),
-                        ))
+                        ));
                     }
                     Err(e) => self.error_dialog = Some(("Extraction failed".to_string(), super::errors::friendly(&e))),
                 }
@@ -432,7 +447,7 @@ impl App {
                     Ok(()) => self.needs_reload = true,
                     Err(e) => {
                         self.error_dialog =
-                            Some(("Install failed".to_string(), format!("Restoration Project: {}", super::errors::friendly(&e))))
+                            Some(("Install failed".to_string(), format!("Restoration Project: {}", super::errors::friendly(&e))));
                     }
                 }
             }
@@ -447,17 +462,14 @@ impl App {
             JobOutcome::CampaignUpdateCheck(id, version) => {
                 self.campaigns_busy.remove(id);
                 self.job_stages.remove(id);
-                match version {
-                    Some(v) => {
-                        self.campaigns_pending_update.insert(id, v);
-                    }
-                    None => {
-                        let name = by_id(id).map(|c| c.name).unwrap_or(id);
-                        self.info_dialog = Some((name.to_string(), "Already up to date.".to_string()));
-                    }
+                if let Some(v) = version {
+                    self.campaigns_pending_update.insert(id, v);
+                } else {
+                    let name = by_id(id).map_or(id, |c| c.name);
+                    self.info_dialog = Some((name.to_string(), "Already up to date.".to_string()));
                 }
             }
-            JobOutcome::ModInstall(id, result) => self.handle_mod_install(id, result),
+            JobOutcome::ModInstall(id, result) => self.handle_mod_install(&id, result),
             JobOutcome::ModUpdateCheck(id, version) => self.handle_mod_update_check(id, version),
             JobOutcome::LauncherUpdateCheck(version) => self.launcher_update = version,
         }
@@ -572,8 +584,7 @@ impl App {
                                     .pages
                                     .iter()
                                     .find(|p| &p.name == name)
-                                    .map(|p| pages::settings::count_matches(&p.groups, &search))
-                                    .unwrap_or(0);
+                                    .map_or(0, |p| pages::settings::count_matches(&p.groups, &search));
                                 if search.is_empty() {
                                     name.clone()
                                 } else {
@@ -586,7 +597,7 @@ impl App {
                         let text = if needs_attention { theme::mono(label).color(theme::AMBER) } else { theme::mono(label) };
                         let hits_zero = matches!(&self.nav[i], NavEntry::Settings(name) if {
                             let hits = self.store.catalog.pages.iter().find(|p| &p.name == name)
-                                .map(|p| pages::settings::count_matches(&p.groups, &search)).unwrap_or(0);
+                                .map_or(0, |p| pages::settings::count_matches(&p.groups, &search));
                             hits == 0
                         });
                         let enabled = search.is_empty() || !hits_zero;

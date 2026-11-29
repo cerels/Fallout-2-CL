@@ -2,7 +2,7 @@
 //!
 //! Two directories matter, and they're not always the same one:
 //! - `launcher_dir`: where the launcher executable itself lives - fixed for the life of the
-//!   process. Holds `launcher.ini`. (The Python build's PyInstaller temp-extraction
+//!   process. Holds `launcher.ini`. (The Python build's `PyInstaller` temp-extraction
 //!   directory for bundled schemas has no Rust equivalent: schemas are compiled directly
 //!   into this binary - see `schema.rs` once it's ported - so there's nothing to extract.)
 //! - `game_dir()`: the active campaign's root - its engine binary, data, `mods/`, config
@@ -18,8 +18,10 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-pub const PREVIEW_W: u32 = 224;
-pub const PREVIEW_H: u32 = 133;
+pub const PREVIEW_W: u16 = 224;
+pub const PREVIEW_H: u16 = 133;
+/// Bytes in a save's thumbnail: one palette index per pixel.
+pub const PREVIEW_PIXELS: usize = PREVIEW_W as usize * PREVIEW_H as usize;
 
 /// `game_bin()`'s default search names - Vanilla/CE's own engine binary. Every other
 /// campaign whose own `bin_names` includes these (Et Tu, Nevada - both built on fallout2-ce)
@@ -118,7 +120,7 @@ impl Paths {
     /// Resolve a path case-insensitively the way CE does, under `root` (default: the active
     /// campaign's root).
     pub fn ci_path(&self, rel: &str, root: Option<&Path>) -> PathBuf {
-        let mut cur = root.map(Path::to_path_buf).unwrap_or_else(|| self.game_dir());
+        let mut cur = root.map_or_else(|| self.game_dir(), Path::to_path_buf);
         for part in rel.split(['\\', '/']) {
             if part.is_empty() {
                 continue;
@@ -169,9 +171,9 @@ mod tests {
         Paths::new(dir.to_path_buf())
     }
 
-    /// On a case-sensitive filesystem (Linux), ci_path must return the on-disk spelling.
+    /// On a case-sensitive filesystem (Linux), `ci_path` must return the on-disk spelling.
     /// On a case-insensitive one (macOS, Windows) the as-typed path already opens the file,
-    /// so ci_path's fast path keeps it as-is - only require that it points at the file.
+    /// so `ci_path`'s fast path keeps it as-is - only require that it points at the file.
     fn assert_resolves_to(resolved: &Path, on_disk: &Path) {
         let upper = on_disk.with_file_name(on_disk.file_name().unwrap().to_string_lossy().to_uppercase());
         let case_insensitive_fs = upper != on_disk && upper.exists();

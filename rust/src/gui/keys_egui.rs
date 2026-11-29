@@ -1,15 +1,15 @@
-//! egui key -> DIK (DirectInput scan code) translation for the key-binding widget. This is
+//! egui key -> DIK (`DirectInput` scan code) translation for the key-binding widget. This is
 //! purely a GUI concern (how *this toolkit* reports keypresses), the same way the old Qt
 //! build had its own `nativeScanCode()`-based table in `gui/widgets.py` - `backend::keys`
-//! only carries the DIK tables themselves (`dik_label`) plus a Linux-evdev table that has
-//! nothing to do with egui's own key enum, so it doesn't belong there.
+//! only carries the DIK tables themselves (`dik_label`), which have nothing to do with
+//! egui's own key enum, so this doesn't belong there.
 
 use eframe::egui;
 
 /// DIK code for a plain key, or `None` for keys this binder doesn't support capturing
 /// (numpad-specific keys, media keys, ...) - matches the DIK table in `backend::keys`.
 pub fn egui_key_to_dik(key: egui::Key) -> Option<i32> {
-    use egui::Key::*;
+    use egui::Key::{Escape, Num1, Num2, Num3, Num4, Num5, Num6, Num7, Num8, Num9, Num0, Minus, Equals, Backspace, Tab, Q, W, E, R, T, Y, U, I, O, P, OpenBracket, CloseBracket, Enter, A, S, D, F, G, H, J, K, L, Semicolon, Quote, Backtick, Backslash, Z, X, C, V, B, N, M, Comma, Period, Slash, Space, F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12, Home, ArrowUp, PageUp, ArrowLeft, ArrowRight, End, ArrowDown, PageDown, Insert, Delete};
     Some(match key {
         Escape => 1,
         Num1 => 2,

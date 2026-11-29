@@ -219,7 +219,7 @@ pub fn parse_hex(hex: &str) -> egui::Color32 {
 
 /// The one unmissable "primary" action (Play / Install / Launch) - styled as a backlit switch
 /// (dark bezel, glowing outline and label) rather than a solid-filled pill, so it reads as
-/// mechanical rather than as just another big SaaS button; see
+/// mechanical rather than as just another big `SaaS` button; see
 /// `docs/terminal-ui-blueprint.md`'s LAUNCH-button note. `warn` swaps the glow from the
 /// campaign accent to amber - "needs attention first" (install-needed, pending update, ...).
 pub fn primary_button(text: impl Into<egui::WidgetText>, warn: bool, accent: egui::Color32) -> egui::Button<'static> {

@@ -78,9 +78,7 @@ fn parse_catalog_entry(e: &toml::Value) -> Option<CatalogEntry> {
         ini: e.get("ini").and_then(|v| v.as_str()).map(str::to_string),
         campaigns: e
             .get("campaigns")
-            .and_then(|v| v.as_array())
-            .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
-            .unwrap_or_else(|| vec!["ce".to_string()]),
+            .and_then(|v| v.as_array()).map_or_else(|| vec!["ce".to_string()], |a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()),
         extract_to: e.get("extract_to").and_then(|v| v.as_str()).map(str::to_string),
     })
 }
@@ -298,7 +296,7 @@ pub fn delete_flat_entry_files(paths: &Paths, entry_id: &str, target: &str, dat:
 /// a flat (`extract_to`) entry's archive is just its content as-is (e.g. HQ music's `.acm`
 /// files sit at the zip's root, meant to land straight in `data/sound/music`).
 fn extract_zip_flat(bytes: &[u8], dest: &Path, entry_name: &str) -> Result<(), String> {
-    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|e| e.to_string())?;
+    let mut zip = zip::ZipArchive::new(io::Cursor::new(bytes)).map_err(|e| e.to_string())?;
     let mut copied = 0;
     for i in 0..zip.len() {
         let mut file = zip.by_index(i).map_err(|e| e.to_string())?;
@@ -328,7 +326,7 @@ fn extract_zip_flat(bytes: &[u8], dest: &Path, entry_name: &str) -> Result<(), S
 /// archive (e.g. a Windows `ddraw.dll`) is ignored. Split out from `install_catalog_entry` so
 /// it's testable against an in-memory zip, with no network access needed.
 fn extract_mods_from_zip(bytes: &[u8], mods_dir: &Path, entry_name: &str) -> Result<(), String> {
-    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|e| e.to_string())?;
+    let mut zip = zip::ZipArchive::new(io::Cursor::new(bytes)).map_err(|e| e.to_string())?;
     let mut copied = 0;
     for i in 0..zip.len() {
         let mut file = zip.by_index(i).map_err(|e| e.to_string())?;
@@ -563,7 +561,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let mut buf = Vec::new();
         {
-            let mut writer = zip::ZipWriter::new(std::io::Cursor::new(&mut buf));
+            let mut writer = zip::ZipWriter::new(io::Cursor::new(&mut buf));
             let opts = zip::write::SimpleFileOptions::default();
             writer.start_file("mods/npc_armor.dat", opts).unwrap();
             writer.write_all(b"dat contents").unwrap();
@@ -585,7 +583,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let mut buf = Vec::new();
         {
-            let mut writer = zip::ZipWriter::new(std::io::Cursor::new(&mut buf));
+            let mut writer = zip::ZipWriter::new(io::Cursor::new(&mut buf));
             let opts = zip::write::SimpleFileOptions::default();
             // A Windows-built zip can use backslashes, and "Mods" may not be lowercase.
             writer.start_file("Mods\\sub\\thing.dat", opts).unwrap();
@@ -604,7 +602,7 @@ mod tests {
     fn extract_mods_from_zip_errors_when_archive_has_no_mods_folder() {
         let mut buf = Vec::new();
         {
-            let mut writer = zip::ZipWriter::new(std::io::Cursor::new(&mut buf));
+            let mut writer = zip::ZipWriter::new(io::Cursor::new(&mut buf));
             writer.start_file("ddraw.dll", zip::write::SimpleFileOptions::default()).unwrap();
             writer.write_all(b"x").unwrap();
             writer.finish().unwrap();
@@ -618,7 +616,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let mut buf = Vec::new();
         {
-            let mut writer = zip::ZipWriter::new(std::io::Cursor::new(&mut buf));
+            let mut writer = zip::ZipWriter::new(io::Cursor::new(&mut buf));
             let opts = zip::write::SimpleFileOptions::default();
             writer.start_file("01hub.acm", opts).unwrap();
             writer.write_all(b"hq audio").unwrap();
@@ -632,7 +630,7 @@ mod tests {
     fn extract_zip_flat_errors_on_an_empty_archive() {
         let mut buf = Vec::new();
         {
-            let mut writer = zip::ZipWriter::new(std::io::Cursor::new(&mut buf));
+            let mut writer = zip::ZipWriter::new(io::Cursor::new(&mut buf));
             writer.add_directory("empty_dir/", zip::write::SimpleFileOptions::default()).unwrap();
             writer.finish().unwrap();
         }

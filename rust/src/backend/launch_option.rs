@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 /// The file to point Steam - or a non-Steam shortcut, see `steam_shortcuts.rs` once it's
 /// ported - at: this launcher itself.
 ///
-/// Python had a frozen-vs-source-checkout split here: a PyInstaller build targeted its own
+/// Python had a frozen-vs-source-checkout split here: a `PyInstaller` build targeted its own
 /// exe directly, while a source checkout targeted `launch.sh`/`launch.bat`, small wrapper
 /// scripts whose only job was finding and running `f2launcher.py` with the right Python
 /// interpreter. Rust has no such split - every build is already a single, directly-runnable

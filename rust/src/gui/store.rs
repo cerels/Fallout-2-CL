@@ -9,6 +9,7 @@ use std::path::Path;
 use crate::backend::campaigns;
 use crate::backend::dat::{parse_ini_text, DatCache};
 use crate::backend::ini_file::IniFile;
+use crate::backend::log;
 use crate::backend::paths::SharedPaths;
 use crate::backend::schema::{Catalog, Setting};
 
@@ -100,7 +101,7 @@ impl Store {
     }
 
     pub fn value(&self, sid: &str) -> &str {
-        self.current.get(sid).map(String::as_str).unwrap_or("")
+        self.current.get(sid).map_or("", String::as_str)
     }
 
     pub fn set(&mut self, sid: &str, value: &str) {
@@ -145,12 +146,11 @@ impl Store {
             let value = self.current[sid].clone();
             let Some(f) = self.files.get_mut(&s.file) else { continue };
             if s.kind == "resolution" {
-                if let Some((kx, ky)) = s.key.split_once('|') {
-                    if let Some((x, y)) = value.to_lowercase().split_once('x') {
+                if let Some((kx, ky)) = s.key.split_once('|')
+                    && let Some((x, y)) = value.to_lowercase().split_once('x') {
                         f.set(&s.section, kx, x);
                         f.set(&s.section, ky, y);
                     }
-                }
             } else {
                 f.set(&s.section, &s.key, &value);
             }
@@ -161,8 +161,8 @@ impl Store {
         let mut stamp_used = false;
         for fid in &touched {
             let Some(f) = self.files.get(fid) else { continue };
-            if f.exists() && fid.as_str() != "launcher" {
-                if let Some(rel) = self.catalog.files.get(fid) {
+            if f.exists() && fid.as_str() != "launcher"
+                && let Some(rel) = self.catalog.files.get(fid) {
                     let dest = paths.backup_dir().join(&stamp).join(rel);
                     if !dest.exists() {
                         if let Some(parent) = dest.parent() {
@@ -175,7 +175,6 @@ impl Store {
                         stamp_used = true;
                     }
                 }
-            }
         }
         if stamp_used {
             self.backup_stamp = Some(stamp);
@@ -222,7 +221,7 @@ fn sync_shared_settings(catalog: &Catalog, paths: &SharedPaths, shared_dirty: &[
     for sibling in siblings {
         let root = sibling.root(paths);
         if let Err(e) = sync_into_campaign(catalog, paths, shared_dirty, &root, &stamp) {
-            eprintln!("shared settings: couldn't sync into {}: {e}", sibling.name);
+            log::warning(format_args!("shared settings: couldn't sync into {}: {e}", sibling.name));
         }
     }
 }
@@ -251,12 +250,11 @@ fn sync_into_campaign(
         let mut f = IniFile::open(path.clone()).map_err(|e| e.to_string())?;
         for (s, value) in &entries {
             if s.kind == "resolution" {
-                if let Some((kx, ky)) = s.key.split_once('|') {
-                    if let Some((x, y)) = value.to_lowercase().split_once('x') {
+                if let Some((kx, ky)) = s.key.split_once('|')
+                    && let Some((x, y)) = value.to_lowercase().split_once('x') {
                         f.set(&s.section, kx, x);
                         f.set(&s.section, ky, y);
                     }
-                }
             } else {
                 f.set(&s.section, &s.key, value);
             }
@@ -287,28 +285,31 @@ fn decode_latin1(bytes: &[u8]) -> String {
 pub(crate) fn timestamp_now() -> String {
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    let days = (secs / 86400) as i64;
-    let time_of_day = secs % 86400;
+        .map_or(0, |d| d.as_secs());
+    let secs = i64::try_from(secs).unwrap_or(i64::MAX);
+    let (days, time_of_day) = (secs.div_euclid(SECS_PER_DAY), secs.rem_euclid(SECS_PER_DAY));
     let (hh, mm, ss) = (time_of_day / 3600, (time_of_day % 3600) / 60, time_of_day % 60);
     let (y, m, d) = civil_from_days(days);
     format!("{y:04}{m:02}{d:02}-{hh:02}{mm:02}{ss:02}")
 }
 
-/// Days-since-1970-01-01 -> (year, month, day). See
-/// <https://howardhinnant.github.io/date_algorithms.html#civil_from_days>.
-fn civil_from_days(z: i64) -> (i64, u32, u32) {
-    let z = z + 719468;
-    let era = if z >= 0 { z } else { z - 146096 } / 146097;
-    let doe = (z - era * 146097) as u64;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    let y = yoe as i64 + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
-    (if m <= 2 { y + 1 } else { y }, m, d)
+const SECS_PER_DAY: i64 = 86_400;
+
+/// Days-since-1970-01-01 -> (year, month, day). A transcription of
+/// <https://howardhinnant.github.io/date_algorithms.html#civil_from_days>, done in signed
+/// arithmetic throughout; see that page for what each step means.
+fn civil_from_days(days: i64) -> (i64, i64, i64) {
+    const DAYS_PER_ERA: i64 = 146_097; // 400 years
+    let z = days + 719_468; // shift the epoch from 1970-01-01 to 0000-03-01
+    let era = z.div_euclid(DAYS_PER_ERA);
+    let doe = z.rem_euclid(DAYS_PER_ERA); // day of era, 0..=146_096
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365; // year of era, 0..=399
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100); // day of year (March-based), 0..=365
+    let mp = (5 * doy + 2) / 153; // month, March-based, 0..=11
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    (year, month, day)
 }
 
 #[cfg(test)]
@@ -410,5 +411,7 @@ mod tests {
     fn civil_from_days_matches_known_dates() {
         assert_eq!(civil_from_days(0), (1970, 1, 1));
         assert_eq!(civil_from_days(19889), (2024, 6, 15));
+        assert_eq!(civil_from_days(11_016), (2000, 2, 29)); // leap day
+        assert_eq!(civil_from_days(-1), (1969, 12, 31)); // before the epoch
     }
 }

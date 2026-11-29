@@ -150,7 +150,7 @@ fn on_action(app: &mut App, installed: bool) {
     use crate::backend::rpu_install::{check_for_rpu_update, install_rpu};
     use crate::gui::jobs::fresh_paths;
 
-    let ce = *crate::backend::campaigns::by_id("ce").expect("\"ce\" is a registered campaign");
+    let ce = *by_id("ce").expect("\"ce\" is a registered campaign");
     app.rpu_busy = true;
     if !installed || app.rpu_pending_update.take().is_some() {
         app.job_stages.insert("rpu".to_string(), "Downloading\u{2026}".to_string());

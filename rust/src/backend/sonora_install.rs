@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::campaigns::{by_id, Campaign};
+use super::http::has_zip_extension;
 use super::paths::Paths;
 
 const SONORA_REPO: &str = "NovaRain/Fallout-Sonora-English";
@@ -64,10 +65,6 @@ pub fn save_sonora_state(paths: &Paths, state: &BTreeMap<String, String>) -> io:
     std::fs::write(state_path(paths), json)
 }
 
-pub fn is_installed(paths: &Paths) -> bool {
-    campaign().is_installed(paths)
-}
-
 /// Pick the main English repack zip out of a "latest release" API response - skipping the
 /// optional `fs_lang_*.zip` language packs published alongside it (Russian, Spanish: not
 /// part of this install, see `docs/adr/0011-sonora-onto-fallout2-ce.md`'s scope note).
@@ -76,8 +73,7 @@ fn pick_sonora_asset(body: &serde_json::Value) -> Result<(String, String, String
     let assets = body.get("assets").and_then(|v| v.as_array()).cloned().unwrap_or_default();
     for a in &assets {
         let name = a.get("name").and_then(|v| v.as_str()).unwrap_or("");
-        let lower = name.to_lowercase();
-        if lower.starts_with("fallout_sonora") && lower.ends_with(".zip") {
+        if name.to_lowercase().starts_with("fallout_sonora") && has_zip_extension(name) {
             let url = a.get("browser_download_url").and_then(|v| v.as_str()).unwrap_or("").to_string();
             return Ok((url, name.to_string(), version));
         }
@@ -120,16 +116,15 @@ pub fn check_for_update(paths: &Paths) -> Option<String> {
 }
 
 fn extract_sonora_release(archive_bytes: &[u8], paths: &Paths, root: &Path) -> Result<(), String> {
-    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(archive_bytes)).map_err(|e| e.to_string())?;
+    let mut zip = zip::ZipArchive::new(io::Cursor::new(archive_bytes)).map_err(|e| e.to_string())?;
 
     let mut top_level = std::collections::HashSet::new();
     for i in 0..zip.len() {
         let name = zip.by_index(i).map_err(|e| e.to_string())?.name().to_string();
-        if let Some(first) = name.split('/').next() {
-            if !first.is_empty() && !SKIP_TOP_DIRS.contains(&first) {
+        if let Some(first) = name.split('/').next()
+            && !first.is_empty() && !SKIP_TOP_DIRS.contains(&first) {
                 top_level.insert(first.to_string());
             }
-        }
     }
     if top_level.len() != 1 {
         let mut found: Vec<&String> = top_level.iter().collect();
@@ -250,7 +245,7 @@ mod tests {
 
     fn build_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
         let mut buf = Vec::new();
-        let mut writer = zip::ZipWriter::new(std::io::Cursor::new(&mut buf));
+        let mut writer = zip::ZipWriter::new(io::Cursor::new(&mut buf));
         let opts = zip::write::SimpleFileOptions::default();
         for &(name, content) in entries {
             writer.start_file(name, opts).unwrap();

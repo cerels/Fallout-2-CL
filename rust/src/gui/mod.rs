@@ -15,4 +15,4 @@ pub(crate) mod store;
 pub(crate) mod theme;
 pub(crate) mod widgets;
 
-pub use app::App;
+pub use app::{App, LaunchRequest};

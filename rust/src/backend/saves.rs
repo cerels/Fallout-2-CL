@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use super::dat::DatCache;
-use super::paths::{Paths, PREVIEW_H, PREVIEW_W};
+use super::paths::{Paths, PREVIEW_PIXELS};
 
 const LOCATIONS: &[(&str, &str)] = &[
     ("ARTEMPLE", "Temple of Trials"),
@@ -79,7 +79,7 @@ pub fn read_saves(paths: &Paths) -> Vec<SaveGame> {
             saves.push(save);
         }
     }
-    saves.sort_by(|a, b| b.mtime.cmp(&a.mtime));
+    saves.sort_by_key(|save| std::cmp::Reverse(save.mtime));
     saves
 }
 
@@ -102,7 +102,7 @@ fn find_save_dat(dir: &Path) -> Option<PathBuf> {
 
 fn read_save_header(slot: u32, dat_path: &Path) -> Option<SaveGame> {
     let mut file = File::open(dat_path).ok()?;
-    let needed = 131 + (PREVIEW_W * PREVIEW_H) as usize;
+    let needed = 131 + PREVIEW_PIXELS;
     let mut head = Vec::new();
     file.by_ref().take(needed as u64).read_to_end(&mut head).ok()?;
     if head.len() < 131 || !head.starts_with(b"FALLOUT SAVE FILE") {
@@ -113,11 +113,9 @@ fn read_save_header(slot: u32, dat_path: &Path) -> Option<SaveGame> {
     let day = i16::from_be_bytes([head[103], head[104]]);
     let year = i16::from_be_bytes([head[105], head[106]]);
     let map_name = strip_extension(&cstr(&head[115..131]));
-    let game_date = if (1..=12).contains(&month) {
-        format!("{day} {} {year}", MONTHS[(month - 1) as usize])
-    } else {
-        String::new()
-    };
+    // Months are 1-based in the save; anything outside 1..=12 means no in-game date to show.
+    let month_name = usize::try_from(month).ok().and_then(|m| MONTHS.get(m.checked_sub(1)?));
+    let game_date = month_name.map(|name| format!("{day} {name} {year}")).unwrap_or_default();
     let thumbnail = if head.len() == needed { Some(head[131..].to_vec()) } else { None };
     let mtime = dat_path.metadata().and_then(|m| m.modified()).unwrap_or(SystemTime::UNIX_EPOCH);
 
@@ -148,7 +146,7 @@ pub fn load_palette(paths: &Paths, dat_cache: &DatCache) -> Option<Vec<(u8, u8, 
         (0..768)
             .step_by(3)
             .map(|i| {
-                let scale = |v: u8| (v as u16 * 4).min(255) as u8;
+                let scale = |v: u8| (u16::from(v) * 4).min(255) as u8;
                 (scale(pal[i]), scale(pal[i + 1]), scale(pal[i + 2]))
             })
             .collect(),
@@ -196,6 +194,7 @@ fn title_case(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::backend::dat::test_fixtures::build_dat;
 
     fn write_field(head: &mut [u8], range: std::ops::Range<usize>, value: &str) {
         let bytes = value.as_bytes();
@@ -218,7 +217,7 @@ mod tests {
         head[105..107].copy_from_slice(&year.to_be_bytes());
         write_field(&mut head, 115..131, map_name);
         if with_thumbnail {
-            head.extend(vec![0x7Fu8; (PREVIEW_W * PREVIEW_H) as usize]);
+            head.extend(vec![0x7Fu8; PREVIEW_PIXELS]);
         }
         head
     }
@@ -257,7 +256,7 @@ mod tests {
         assert_eq!(s.map_name, "ARVILLAGE");
         assert_eq!(s.location, "Arroyo");
         assert_eq!(s.game_date, "15 Jun 2241");
-        assert_eq!(s.thumbnail.as_ref().unwrap().len(), (PREVIEW_W * PREVIEW_H) as usize);
+        assert_eq!(s.thumbnail.as_ref().unwrap().len(), PREVIEW_PIXELS);
     }
 
     #[test]
@@ -350,8 +349,8 @@ mod tests {
         let paths = Paths::new(tmp.path().to_path_buf());
         let mut bytes = build_save_bytes("Hero", "", (1, 1, 2241), "DEN", false);
         // Half a thumbnail's worth of trailing bytes - more than the bare header, but not
-        // the full PREVIEW_W*PREVIEW_H the format expects.
-        bytes.extend(vec![0x11u8; (PREVIEW_W * PREVIEW_H / 2) as usize]);
+        // the full PREVIEW_PIXELS the format expects.
+        bytes.extend(vec![0x11u8; PREVIEW_PIXELS / 2]);
         write_save(tmp.path(), "slot0", &bytes);
 
         assert_eq!(read_saves(&paths)[0].thumbnail, None);
@@ -366,7 +365,7 @@ mod tests {
         write_save(tmp.path(), "slot0", &bytes);
 
         let saves = read_saves(&paths);
-        assert_eq!(saves[0].thumbnail.as_ref().unwrap().len(), (PREVIEW_W * PREVIEW_H) as usize);
+        assert_eq!(saves[0].thumbnail.as_ref().unwrap().len(), PREVIEW_PIXELS);
     }
 
     #[test]
@@ -387,13 +386,7 @@ mod tests {
         let dat_path = tmp.path().join("master.dat");
         // A well-formed DAT2 archive with a zero-entry directory - "color.pal" simply isn't
         // in it.
-        let mut tree = Vec::new();
-        tree.extend_from_slice(&0u32.to_le_bytes()); // entry count
-        let dat_size = (tree.len() + 8) as u32;
-        let mut archive = tree.clone();
-        archive.extend_from_slice(&(tree.len() as u32).to_le_bytes());
-        archive.extend_from_slice(&dat_size.to_le_bytes());
-        std::fs::write(&dat_path, archive).unwrap();
+        std::fs::write(&dat_path, build_dat(&[])).unwrap();
 
         let cache = DatCache::new();
         assert_eq!(load_palette(&paths, &cache), None);
@@ -428,23 +421,7 @@ mod tests {
         assert_eq!(palette[0], (252, 255, 0));
     }
 
-    /// Minimal DAT2 archive containing a single uncompressed `color.pal` entry - mirrors the
-    /// fixture builder in `dat.rs`'s own tests, kept local since it's only needed here.
     fn build_test_dat_with_color_pal(pal: &[u8]) -> Vec<u8> {
-        let name = "color.pal";
-        let mut archive = pal.to_vec();
-        let mut tree = Vec::new();
-        tree.extend_from_slice(&1u32.to_le_bytes());
-        tree.extend_from_slice(&(name.len() as u32).to_le_bytes());
-        tree.extend_from_slice(name.as_bytes());
-        tree.push(0); // not compressed
-        tree.extend_from_slice(&(pal.len() as u32).to_le_bytes()); // real size
-        tree.extend_from_slice(&(pal.len() as u32).to_le_bytes()); // packed size
-        tree.extend_from_slice(&0u32.to_le_bytes()); // offset
-        archive.extend_from_slice(&tree);
-        let dat_size = (archive.len() + 8) as u32;
-        archive.extend_from_slice(&(tree.len() as u32).to_le_bytes());
-        archive.extend_from_slice(&dat_size.to_le_bytes());
-        archive
+        build_dat(&[("color.pal", pal, false)])
     }
 }

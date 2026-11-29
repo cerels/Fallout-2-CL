@@ -21,3 +21,22 @@ rfd = "0.17.2"
 
 [dev-dependencies]
 tempfile = "3"
+
+# Lint policy (see docs/adr/0013-strict-clippy.md). CI runs `cargo clippy -- -D warnings`, so
+# every warning here fails the build. Silence a lint locally with `#[expect(clippy::..., reason = "...")]`
+# only when the code really is clearer as-is - never crate-wide.
+[lints.rust]
+unsafe_code = "forbid"
+unused_qualifications = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+# A handful of restriction-group lints that catch sloppiness the default groups miss.
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+print_stdout = "warn"
+print_stderr = "warn"
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"

@@ -34,7 +34,10 @@ fn description(id: &str) -> &'static str {
     }
 }
 
-fn install_fn(id: &'static str) -> fn(&crate::backend::paths::Paths, &dyn Fn(&str)) -> Result<(), String> {
+/// A campaign's installer: downloads and unpacks it, reporting each stage via the callback.
+type Installer = fn(&Paths, &dyn Fn(&str)) -> Result<(), String>;
+
+fn install_fn(id: &'static str) -> Installer {
     match id {
         "ce" => ce_install::install_ce,
         "ettu" => ettu_install::install_ettu,
@@ -44,7 +47,7 @@ fn install_fn(id: &'static str) -> fn(&crate::backend::paths::Paths, &dyn Fn(&st
     }
 }
 
-fn check_for_update_fn(id: &'static str) -> fn(&crate::backend::paths::Paths) -> Option<String> {
+fn check_for_update_fn(id: &'static str) -> fn(&Paths) -> Option<String> {
     match id {
         "ce" => ce_install::check_for_update,
         "ettu" => ettu_install::check_for_update,
@@ -72,135 +75,136 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
 }
 
 fn campaign_card(app: &mut App, ui: &mut egui::Ui, campaign: &'static Campaign) {
-    let is_active = campaign.id == app.campaign.id;
     let is_installed = campaign.is_installed(&app.paths);
-    let busy = app.campaigns_busy.get(campaign.id).cloned();
-
     card(ui, &format!("{}  {}", campaign.badge, campaign.name), |ui| {
         ui.horizontal(|ui| {
             cover_thumbnail(ui, campaign);
             ui.vertical(|ui| {
-                let mut status = description(campaign.id).to_string();
-                if is_active {
-                    status.push_str(" Currently active.");
-                } else if is_installed {
-                    status.push_str(" Installed.");
-                } else {
-                    status.push_str(" Not installed yet.");
-                }
-                if campaign.id == "ettu" && is_installed && !ettu_install::has_fallout1_data(&app.paths) {
-                    status.push_str(" Needs Fallout 1's data extracted before it can start a game.");
-                }
-                ui.label(egui::RichText::new(status).color(theme::MUTED));
+                ui.label(egui::RichText::new(status_text(app, campaign, is_installed)).color(theme::MUTED));
                 ui.add_space(6.0);
-
-                ui.horizontal(|ui| {
-                    if !is_installed {
-                        if busy.is_some() {
-                            crate::gui::widgets::busy_status(ui, app.job_stages.get(campaign.id).map(String::as_str));
-                        } else if ui.button("Install").clicked() {
-                            start_install(app, campaign);
-                        }
-                    }
-                    if is_installed && !is_active && ui.button("Switch to this campaign").clicked() {
-                        let ctx = ui.ctx().clone();
-                        app.request_switch_campaign(&ctx, campaign);
-                    }
-                    if is_installed {
-                        if busy.is_some() {
-                            crate::gui::widgets::busy_status(ui, app.job_stages.get(campaign.id).map(String::as_str));
-                        } else {
-                            let action_text = match app.campaigns_pending_update.get(campaign.id) {
-                                Some(v) => format!("Update ({v})"),
-                                None => "Check for updates".to_string(),
-                            };
-                            if ui.button(action_text).clicked() {
-                                start_check_or_update(app, campaign);
-                            }
-                        }
-                    }
-                });
+                ui.horizontal(|ui| action_buttons(app, ui, campaign, is_installed));
 
                 if campaign.id == "ettu" && is_installed {
-                    maybe_autodetect_fallout1(app);
-                    ui.add_space(8.0);
-                    ui.label(
-                        egui::RichText::new(
-                            "Path to a Fallout 1 copy you already own's MASTER.DAT (needed once, to pull its \
-                             data into Et Tu):",
-                        )
-                        .color(theme::MUTED)
-                        .small(),
-                    );
-                    ui.horizontal(|ui| {
-                        if ui
-                            .add(
-                                egui::TextEdit::singleline(&mut app.fallout1_path)
-                                    .desired_width(300.0)
-                                    .hint_text("/path/to/Fallout 1/MASTER.DAT"),
-                            )
-                            .changed()
-                        {
-                            app.fallout1_path_error = None;
-                        }
-                        if ui.button("Browse\u{2026}").clicked() {
-                            browse_for_fallout1_master_dat(app);
-                            app.fallout1_path_error = None;
-                        }
-                        let extracting = app.campaigns_busy.get("ettu-f1").is_some();
-                        if extracting {
-                            crate::gui::widgets::busy_status(ui, app.job_stages.get("ettu-f1").map(String::as_str));
-                        } else if ui.button("Extract").clicked() {
-                            start_fallout1_extract(app);
-                        }
-                    });
-                    if let Some(err) = &app.fallout1_path_error {
-                        ui.label(egui::RichText::new(err).color(theme::DANGER).small());
-                    }
-                    ui.add_space(4.0);
-                    ui.label(
-                        egui::RichText::new(
-                            "Paste into Fallout 1's own Steam entry (Properties \u{2192} General \u{2192} Launch \
-                             Options) so pressing Play there opens straight into Et Tu instead:",
-                        )
-                        .color(theme::MUTED)
-                        .small(),
-                    );
-                    ui.horizontal(|ui| {
-                        let (option_text, _verified) = steam_launch_option(Some("ettu"));
-                        let mut buf = option_text.clone();
-                        ui.add(egui::TextEdit::singleline(&mut buf).desired_width(420.0).interactive(false));
-                        if ui.button("Copy").clicked() {
-                            ui.ctx().copy_text(option_text);
-                        }
-                    });
+                    fallout1_data_section(app, ui);
                 }
-
                 if matches!(campaign.id, "sonora" | "nevada") && is_installed {
                     ui.add_space(8.0);
-                    if ui
-                        .button("Add to Steam\u{2026}")
-                        .on_hover_text(format!(
-                            "Adds this launcher as a non-Steam game, forced into this campaign - {} has no \
-                             Steam app of its own to paste launch options into.",
-                            campaign.name
-                        ))
-                        .clicked()
-                    {
-                        app.pending_confirm = Some(PendingConfirm {
-                            title: "Add to Steam".to_string(),
-                            message: format!(
-                                "Add this launcher to your Steam library as a non-Steam game, forced into {}? \
-                                 This edits Steam's own shortcuts.vdf (backed up first).",
-                                campaign.name
-                            ),
-                            action: ConfirmAction::AddCampaignToSteam(campaign),
-                        });
-                    }
+                    add_to_steam_button(app, ui, campaign);
                 }
             });
         });
     });
+}
+
+/// The card's one-line summary: what the campaign is, and where this install stands with it.
+fn status_text(app: &App, campaign: &Campaign, is_installed: bool) -> String {
+    let state = if campaign.id == app.campaign.id {
+        "Currently active."
+    } else if is_installed {
+        "Installed."
+    } else {
+        "Not installed yet."
+    };
+    let mut status = format!("{} {state}", description(campaign.id));
+    if campaign.id == "ettu" && is_installed && !ettu_install::has_fallout1_data(&app.paths) {
+        status.push_str(" Needs Fallout 1's data extracted before it can start a game.");
+    }
+    status
+}
+
+/// Switch / Install / Check-for-updates, or the running job's status in place of the latter.
+fn action_buttons(app: &mut App, ui: &mut egui::Ui, campaign: &'static Campaign, is_installed: bool) {
+    let is_active = campaign.id == app.campaign.id;
+    if is_installed && !is_active && ui.button("Switch to this campaign").clicked() {
+        let ctx = ui.ctx().clone();
+        app.request_switch_campaign(&ctx, campaign);
+    }
+    if app.campaigns_busy.contains_key(campaign.id) {
+        crate::gui::widgets::busy_status(ui, app.job_stages.get(campaign.id).map(String::as_str));
+    } else if is_installed {
+        let action_text = match app.campaigns_pending_update.get(campaign.id) {
+            Some(v) => format!("Update ({v})"),
+            None => "Check for updates".to_string(),
+        };
+        if ui.button(action_text).clicked() {
+            start_check_or_update(app, campaign);
+        }
+    } else if ui.button("Install").clicked() {
+        start_install(app, campaign);
+    }
+}
+
+/// Et Tu only: where to find Fallout 1's MASTER.DAT and the button that extracts it, plus the
+/// Steam launch option that makes Fallout 1's own Steam entry open Et Tu.
+fn fallout1_data_section(app: &mut App, ui: &mut egui::Ui) {
+    maybe_autodetect_fallout1(app);
+    ui.add_space(8.0);
+    ui.label(
+        egui::RichText::new(
+            "Path to a Fallout 1 copy you already own's MASTER.DAT (needed once, to pull its \
+             data into Et Tu):",
+        )
+        .color(theme::MUTED)
+        .small(),
+    );
+    ui.horizontal(|ui| {
+        let path_field = egui::TextEdit::singleline(&mut app.fallout1_path)
+            .desired_width(300.0)
+            .hint_text("/path/to/Fallout 1/MASTER.DAT");
+        if ui.add(path_field).changed() {
+            app.fallout1_path_error = None;
+        }
+        if ui.button("Browse\u{2026}").clicked() {
+            browse_for_fallout1_master_dat(app);
+            app.fallout1_path_error = None;
+        }
+        if app.campaigns_busy.contains_key("ettu-f1") {
+            crate::gui::widgets::busy_status(ui, app.job_stages.get("ettu-f1").map(String::as_str));
+        } else if ui.button("Extract").clicked() {
+            start_fallout1_extract(app);
+        }
+    });
+    if let Some(err) = &app.fallout1_path_error {
+        ui.label(egui::RichText::new(err).color(theme::DANGER).small());
+    }
+    ui.add_space(4.0);
+    ui.label(
+        egui::RichText::new(
+            "Paste into Fallout 1's own Steam entry (Properties \u{2192} General \u{2192} Launch \
+             Options) so pressing Play there opens straight into Et Tu instead:",
+        )
+        .color(theme::MUTED)
+        .small(),
+    );
+    ui.horizontal(|ui| {
+        let (option_text, _verified) = steam_launch_option(Some("ettu"));
+        let mut buf = option_text.clone();
+        ui.add(egui::TextEdit::singleline(&mut buf).desired_width(420.0).interactive(false));
+        if ui.button("Copy").clicked() {
+            ui.ctx().copy_text(option_text);
+        }
+    });
+}
+
+/// Sonora / Nevada have no Steam app of their own, so offer to add the launcher as a
+/// non-Steam game forced into this campaign (after a confirmation dialog).
+fn add_to_steam_button(app: &mut App, ui: &mut egui::Ui, campaign: &'static Campaign) {
+    let hover = format!(
+        "Adds this launcher as a non-Steam game, forced into this campaign - {} has no \
+         Steam app of its own to paste launch options into.",
+        campaign.name
+    );
+    if ui.button("Add to Steam\u{2026}").on_hover_text(hover).clicked() {
+        app.pending_confirm = Some(PendingConfirm {
+            title: "Add to Steam".to_string(),
+            message: format!(
+                "Add this launcher to your Steam library as a non-Steam game, forced into {}? \
+                 This edits Steam's own shortcuts.vdf (backed up first).",
+                campaign.name
+            ),
+            action: ConfirmAction::AddCampaignToSteam(campaign),
+        });
+    }
 }
 
 /// The campaign's cover art (see `GLOSSARY.md`'s "Cover art" entry), scaled down to a small
@@ -257,11 +261,10 @@ fn maybe_autodetect_fallout1(app: &mut App) {
         return;
     }
     app.fallout1_autodetect_tried = true;
-    if app.fallout1_path.trim().is_empty() {
-        if let Some(master_dat) = detect_fallout1_master_dat(&app.paths) {
+    if app.fallout1_path.trim().is_empty()
+        && let Some(master_dat) = detect_fallout1_master_dat(&app.paths) {
             app.fallout1_path = master_dat.to_string_lossy().into_owned();
         }
-    }
 }
 
 /// Best-effort guess at a sibling Fallout 1 install's MASTER.DAT - `None` when nothing in
@@ -308,7 +311,7 @@ fn start_fallout1_extract(app: &mut App) {
         return;
     }
     app.fallout1_path_error = None;
-    let master_dat = std::path::PathBuf::from(app.fallout1_path.trim());
+    let master_dat = PathBuf::from(app.fallout1_path.trim());
     let target = *crate::backend::campaigns::by_id("ettu").expect("\"ettu\" is a registered campaign");
     app.campaigns_busy.insert("ettu-f1", "Extracting\u{2026}".to_string());
     app.job_stages.insert("ettu-f1".to_string(), "Extracting\u{2026}".to_string());

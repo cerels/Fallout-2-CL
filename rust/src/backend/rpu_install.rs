@@ -5,10 +5,10 @@
 //!
 //! The official release zip is a full classic-sfall install package meant to be unzipped by
 //! hand onto a vanilla Fallout 2 copy: alongside RPU's own content it bundles fallout2.exe,
-//! ddraw.dll/.ini, sfall.dat, f2_res's own files, its own mods_order.txt, and - deliberately,
+//! ddraw.dll/.ini, sfall.dat, `f2_res`'s own files, its own `mods_order.txt`, and - deliberately,
 //! this is the officially-tested combination - NPC Armor, Party Orders and the Unofficial
 //! Patch's settings. None of the classic-engine files belong on a CE install, and blindly
-//! extracting mods_order.txt would overwrite whatever load order the user already has, but
+//! extracting `mods_order.txt` would overwrite whatever load order the user already has, but
 //! everything under mods/ itself is exactly what's needed for those mods' own bundled
 //! schemas to find their files and show up - so it's all extracted, merged into the existing
 //! mods/ setup via the same `enable_mod_file` helper the regular mod catalog uses.
@@ -26,6 +26,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use super::dat::parse_ini_text;
+use super::http::has_zip_extension;
 use super::ini_file::IniFile;
 use super::mod_catalog::{delete_mod_files, enable_mod_file};
 use super::paths::Paths;
@@ -101,8 +102,7 @@ fn pick_rpu_asset(body: &serde_json::Value) -> Result<(String, String, String), 
     let assets = body.get("assets").and_then(|v| v.as_array()).cloned().unwrap_or_default();
     for a in &assets {
         let name = a.get("name").and_then(|v| v.as_str()).unwrap_or("");
-        let lower = name.to_lowercase();
-        if lower.ends_with(".zip") && !lower.contains("translations") {
+        if has_zip_extension(name) && !name.to_lowercase().contains("translations") {
             let url = a.get("browser_download_url").and_then(|v| v.as_str()).unwrap_or("").to_string();
             return Ok((url, name.to_string(), version));
         }
@@ -181,7 +181,7 @@ fn apply_rpu_ddraw_settings(paths: &Paths, rpu_ddraw_text: &str) -> Result<(), S
 /// `docs/adr/0007-rpu-companion-attribution-manifest.md`). Split out from `install_rpu` so
 /// it's testable against a synthetic archive with no network access needed.
 fn extract_rpu_release(archive_bytes: &[u8], paths: &Paths) -> Result<(Option<String>, Vec<String>), String> {
-    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(archive_bytes)).map_err(|e| e.to_string())?;
+    let mut zip = zip::ZipArchive::new(io::Cursor::new(archive_bytes)).map_err(|e| e.to_string())?;
     let mut copied = 0;
     let mut rpu_ddraw_text = None;
     let mut mods_files = Vec::new();
@@ -225,7 +225,7 @@ fn decode_latin1(bytes: &[u8]) -> String {
 
 /// Download RPU's current release and extract its content (including the mods it officially
 /// bundles), then merge its recommended ddraw.ini settings into the existing one. Never
-/// touches mods_order.txt beyond enabling rpu.dat itself.
+/// touches `mods_order.txt` beyond enabling rpu.dat itself.
 pub fn install_rpu(paths: &Paths, on_stage: &dyn Fn(&str)) -> Result<(), String> {
     let (url, _filename, version) = resolve_rpu_download()?;
     let bytes = super::http::get_bytes(&url, super::http::DOWNLOAD_STALL_TIMEOUT)?;
@@ -254,10 +254,10 @@ pub fn install_rpu(paths: &Paths, on_stage: &dyn Fn(&str)) -> Result<(), String>
 /// Remove RPU's own mods/ files (not appearance/ or the restored music - just extra data,
 /// harmless to leave, and re-installing overwrites them anyway), its recorded companion mods
 /// (NPC Armor, Party Orders, the Unofficial Patch - you only have them because of RPU, see
-/// `docs/adr/0007-rpu-companion-attribution-manifest.md`), and drop all of their mods_order.txt
+/// `docs/adr/0007-rpu-companion-attribution-manifest.md`), and drop all of their `mods_order.txt`
 /// lines.
 pub fn delete_rpu(paths: &Paths) -> Vec<PathBuf> {
-    let mut extra: Vec<String> = OPTIONAL_DAT_FILES.iter().map(|s| s.to_string()).collect();
+    let mut extra: Vec<String> = OPTIONAL_DAT_FILES.iter().map(ToString::to_string).collect();
     extra.push("rpu.ini".to_string());
     extra.extend(load_rpu_companions(paths));
     let removed = delete_mod_files(paths, "rpu.dat", &extra);
@@ -389,7 +389,7 @@ mod tests {
 
     fn build_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
         let mut buf = Vec::new();
-        let mut writer = zip::ZipWriter::new(std::io::Cursor::new(&mut buf));
+        let mut writer = zip::ZipWriter::new(io::Cursor::new(&mut buf));
         let opts = zip::write::SimpleFileOptions::default();
         for &(name, content) in entries {
             writer.start_file(name, opts).unwrap();

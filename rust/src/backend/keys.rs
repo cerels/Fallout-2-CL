@@ -1,5 +1,5 @@
-//! DIK (DirectInput scan code) keyboard tables: party orders / sfall use these, not Linux
-//! evdev codes or egui key codes, so captured key presses need translating.
+//! DIK (`DirectInput` scan code) keyboard tables: party orders / sfall use these, not egui
+//! key codes, so captured key presses need translating (see `gui::keys_egui`).
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -26,12 +26,10 @@ fn dik_names() -> &'static HashMap<i32, String> {
             names.insert(code, name.to_string());
         }
 
-        for (i, c) in "1234567890".chars().enumerate() {
-            names.insert(2 + i as i32, c.to_string());
-        }
-        for (row, start) in [("QWERTYUIOP", 16), ("ASDFGHJKL", 30), ("ZXCVBNM", 44)] {
-            for (i, c) in row.chars().enumerate() {
-                names.insert(start + i as i32, c.to_string());
+        // The digit and letter rows are consecutive runs of codes, left to right.
+        for (row, first_code) in [("1234567890", 2), ("QWERTYUIOP", 16), ("ASDFGHJKL", 30), ("ZXCVBNM", 44)] {
+            for (code, c) in (first_code..).zip(row.chars()) {
+                names.insert(code, c.to_string());
             }
         }
         for i in 0..10 {
@@ -39,27 +37,6 @@ fn dik_names() -> &'static HashMap<i32, String> {
         }
         names
     })
-}
-
-/// Linux evdev codes that differ from DIK codes (extended keys).
-pub fn evdev_to_dik(evdev_code: i32) -> Option<i32> {
-    match evdev_code {
-        96 => Some(156),
-        97 => Some(157),
-        98 => Some(181),
-        100 => Some(184),
-        102 => Some(199),
-        103 => Some(200),
-        104 => Some(201),
-        105 => Some(203),
-        106 => Some(205),
-        107 => Some(207),
-        108 => Some(208),
-        109 => Some(209),
-        110 => Some(210),
-        111 => Some(211),
-        _ => None,
-    }
 }
 
 /// Render a stored key value (e.g. `"42+5"` for Left Shift + B) the way the settings UI
@@ -139,11 +116,5 @@ mod tests {
     #[test]
     fn whitespace_around_parts_is_trimmed() {
         assert_eq!(dik_label(" 30 + 42 "), "Left Shift + A");
-    }
-
-    #[test]
-    fn evdev_extended_keys_map_to_dik() {
-        assert_eq!(evdev_to_dik(103), Some(200)); // Up
-        assert_eq!(evdev_to_dik(1), None);
     }
 }

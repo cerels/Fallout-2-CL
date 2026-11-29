@@ -46,7 +46,7 @@ fn main() -> eframe::Result {
         let _ = save_last_campaign_id(&mut prefs, campaign.id);
     }
 
-    let mut show = prefs.get("launcher", "show_launcher").map(|v| v != "0").unwrap_or(true);
+    let mut show = prefs.get("launcher", "show_launcher").is_none_or(|v| v != "0");
     if argv.iter().any(|a| a == "--ui") {
         show = true;
     }
@@ -84,7 +84,7 @@ fn main() -> eframe::Result {
         }),
     )?;
 
-    if let Some((mode, slot)) = launch_result.borrow_mut().take() {
+    if let Some(gui::LaunchRequest { mode, slot }) = launch_result.borrow_mut().take() {
         let _ = exec_game(&paths, &game_args(&paths, &mode, slot));
     }
     Ok(())

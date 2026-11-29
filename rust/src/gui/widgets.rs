@@ -139,11 +139,9 @@ pub fn setting_row(ui: &mut egui::Ui, s: &Setting, store: &mut Store, capturing:
                             .add(egui::Button::new("\u{21ba}").frame(false))
                             .on_hover_text("Reset to default")
                             .clicked()
-                    {
-                        if let Some(d) = default {
+                        && let Some(d) = default {
                             store.set(&sid, &d);
                         }
-                    }
                     draw_control(ui, s, store, capturing);
                 });
             },
@@ -165,9 +163,7 @@ fn draw_control(ui: &mut egui::Ui, s: &Setting, store: &mut Store, capturing: &m
             let label = s
                 .options
                 .iter()
-                .find(|(v, _)| v == &current)
-                .map(|(_, l)| l.clone())
-                .unwrap_or_else(|| format!("Custom ({current})"));
+                .find(|(v, _)| v == &current).map_or_else(|| format!("Custom ({current})"), |(_, l)| l.clone());
             egui::ComboBox::from_id_salt(&sid).selected_text(label).width(220.0).show_ui(ui, |ui| {
                 for (value, opt_label) in &s.options {
                     if ui.selectable_label(value == &current, opt_label).clicked() {
@@ -193,7 +189,7 @@ fn draw_control(ui: &mut egui::Ui, s: &Setting, store: &mut Store, capturing: &m
 /// "this is actually numeric", and gets the same inline-error treatment as any other field
 /// validation in this app; anything else stays genuinely free text.
 fn draw_free_text(ui: &mut egui::Ui, s: &Setting, sid: &str, store: &mut Store) {
-    let looks_numeric = s.minimum != 0.0 || s.maximum != 100.0;
+    let looks_numeric = s.has_explicit_bounds();
     let mut buf = store.value(sid).to_string();
     let response = ui.add(egui::TextEdit::singleline(&mut buf).desired_width(220.0));
     if looks_numeric && !buf.trim().is_empty() {
@@ -299,11 +295,13 @@ fn draw_key_capture(ui: &mut egui::Ui, s: &Setting, sid: &str, store: &mut Store
     }
 }
 
+/// The engine stores volumes as 0..=32767; the slider shows them as a rounded percentage.
 fn draw_volume(ui: &mut egui::Ui, sid: &str, store: &mut Store) {
+    const MAX: i32 = 32767;
     let raw: i32 = store.value(sid).trim().parse().unwrap_or(0);
-    let mut pct = (raw as f64 * 100.0 / 32767.0).round() as i32;
+    let mut pct = (raw.clamp(0, MAX) * 100 + MAX / 2) / MAX;
     if ui.add(egui::Slider::new(&mut pct, 0..=100).suffix("%").show_value(true)).changed() {
-        store.set(sid, &((pct as f64) * 32767.0 / 100.0).round().to_string());
+        store.set(sid, &((pct * MAX + 50) / 100).to_string());
     }
 }
 
@@ -319,7 +317,7 @@ fn draw_number(ui: &mut egui::Ui, s: &Setting, sid: &str, store: &mut Store, flo
                     .range(s.minimum..=s.maximum)
                     .speed(s.step)
                     .suffix(&s.suffix)
-                    .max_decimals(s.decimals.max(0) as usize),
+                    .max_decimals(s.decimals),
             )
             .changed()
         };
@@ -327,13 +325,14 @@ fn draw_number(ui: &mut egui::Ui, s: &Setting, sid: &str, store: &mut Store, flo
             store.set(sid, &format!("{v:.6}"));
         }
     } else {
-        let mut v: i32 = raw.parse().unwrap_or(s.minimum as i32);
+        let range = s.int_range();
+        let mut v: i32 = raw.parse().unwrap_or(*range.start());
         let changed = if s.slider {
-            ui.add(egui::Slider::new(&mut v, (s.minimum as i32)..=(s.maximum as i32)).suffix(&s.suffix)).changed()
+            ui.add(egui::Slider::new(&mut v, range).suffix(&s.suffix)).changed()
         } else {
             ui.add(
                 egui::DragValue::new(&mut v)
-                    .range((s.minimum as i32)..=(s.maximum as i32))
+                    .range(range)
                     .speed(s.step.max(1.0))
                     .suffix(&s.suffix),
             )

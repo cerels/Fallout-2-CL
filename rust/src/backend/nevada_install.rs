@@ -3,8 +3,8 @@
 //! `docs/adr/0001`.
 //!
 //! HogLord69/fallout-english-localization's release bundles the game with the classic
-//! Windows-only engine (NEVADA_EV.exe, ddraw.dll's sfall injection, an sfall ini-editor GUI)
-//! - none of that is needed once running it through fallout2-ce instead, which the
+//! Windows-only engine (`NEVADA_EV.exe`, ddraw.dll's sfall injection, an sfall ini-editor GUI).
+//! None of that is needed once running it through fallout2-ce instead, which the
 //! project's own README lists as "supported with minor tweaks needed". The one tweak
 //! verified by inspecting the actual archive: its main config file is named `config.cfg`,
 //! not `fallout2.cfg`, but is otherwise the exact same classic-engine format `fallout2.cfg`
@@ -51,10 +51,6 @@ pub fn save_nevada_state(paths: &Paths, state: &BTreeMap<String, String>) -> io:
     std::fs::write(state_path(paths), json)
 }
 
-pub fn is_installed(paths: &Paths) -> bool {
-    campaign().is_installed(paths)
-}
-
 /// Pick the `Fallout-Nevada-English.zip` asset and the release tag out of a "latest
 /// release" API response - this repo's releases bundle Nevada, Resurrection and Sonora
 /// English repacks together, so this picks out just the Nevada asset.
@@ -97,16 +93,15 @@ pub fn check_for_update(paths: &Paths) -> Option<String> {
 /// `SKIP_NAMES` matches) into `root`. Split out from `install_nevada` so it's testable
 /// against a synthetic archive with no network access needed.
 fn extract_nevada_release(archive_bytes: &[u8], paths: &Paths, root: &Path) -> Result<(), String> {
-    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(archive_bytes)).map_err(|e| e.to_string())?;
+    let mut zip = zip::ZipArchive::new(io::Cursor::new(archive_bytes)).map_err(|e| e.to_string())?;
 
     let mut top_level = std::collections::HashSet::new();
     for i in 0..zip.len() {
         let name = zip.by_index(i).map_err(|e| e.to_string())?.name().to_string();
-        if let Some(first) = name.split('/').next() {
-            if !first.is_empty() {
+        if let Some(first) = name.split('/').next()
+            && !first.is_empty() {
                 top_level.insert(first.to_string());
             }
-        }
     }
     if top_level.len() != 1 {
         let mut found: Vec<&String> = top_level.iter().collect();
@@ -206,7 +201,7 @@ mod tests {
 
     fn build_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
         let mut buf = Vec::new();
-        let mut writer = zip::ZipWriter::new(std::io::Cursor::new(&mut buf));
+        let mut writer = zip::ZipWriter::new(io::Cursor::new(&mut buf));
         let opts = zip::write::SimpleFileOptions::default();
         for &(name, content) in entries {
             writer.start_file(name, opts).unwrap();

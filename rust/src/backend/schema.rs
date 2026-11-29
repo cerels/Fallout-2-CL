@@ -35,7 +35,15 @@ pub struct EnabledIf {
     pub not: Option<Vec<String>>,
 }
 
+/// Bounds a numeric setting gets when its schema entry gives no `min`/`max`.
+pub const DEFAULT_MINIMUM: f64 = 0.0;
+pub const DEFAULT_MAXIMUM: f64 = 100.0;
+
 #[derive(Debug, Clone, PartialEq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "a plain record of independent schema flags, mirroring the TOML entry field for field"
+)]
 pub struct Setting {
     pub file: String,
     pub section: String,
@@ -54,7 +62,7 @@ pub struct Setting {
     pub combo_keys: bool,
     pub enabled_if: Option<EnabledIf>,
     pub hint: Option<String>,
-    pub decimals: i32,
+    pub decimals: usize,
     /// Engine setting name that must exist in the fallout2-ce binary (for settings newer
     /// than some CE releases).
     pub requires_engine: Option<String>,
@@ -68,6 +76,18 @@ pub struct Setting {
 }
 
 impl Setting {
+    /// The bounds of an integer setting. `as` saturates, which is exactly what's wanted for
+    /// the rare schema that gives bounds beyond `i32`.
+    #[expect(clippy::cast_possible_truncation, reason = "saturating float-to-int is intended")]
+    pub fn int_range(&self) -> std::ops::RangeInclusive<i32> {
+        (self.minimum as i32)..=(self.maximum as i32)
+    }
+
+    /// Whether the schema entry gave its own `min`/`max` rather than leaving the defaults.
+    pub fn has_explicit_bounds(&self) -> bool {
+        self.minimum != DEFAULT_MINIMUM || self.maximum != DEFAULT_MAXIMUM
+    }
+
     fn basic(file: &str, section: &str, key: &str, label: &str, kind: &str) -> Self {
         Setting {
             file: file.to_string(),
@@ -79,8 +99,8 @@ impl Setting {
             help: String::new(),
             note: String::new(),
             options: Vec::new(),
-            minimum: 0.0,
-            maximum: 100.0,
+            minimum: DEFAULT_MINIMUM,
+            maximum: DEFAULT_MAXIMUM,
             step: 1.0,
             suffix: String::new(),
             slider: false,
@@ -150,10 +170,13 @@ fn is_float_literal(s: &str) -> bool {
     }
 }
 
+/// A titled group of settings, shown as one section of a page.
+pub type SettingGroup = (String, Vec<Setting>);
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Page {
     pub name: String,
-    pub groups: Vec<(String, Vec<Setting>)>,
+    pub groups: Vec<SettingGroup>,
     pub intro: String,
     pub generated: bool,
 }
@@ -259,7 +282,7 @@ const BUILTIN_MOD_SCHEMAS: &[(&str, &str)] = &[
     ("mods/unofficial-patch.toml", include_str!("../../../schemas/mods/unofficial-patch.toml")),
 ];
 
-/// (display name, is_core, file content or the error reading it) for every schema to load:
+/// (display name, `is_core`, file content or the error reading it) for every schema to load:
 /// the builtins above, plus whatever `*.schema.toml` files are actually sitting in the
 /// active campaign's `mods/` folder right now.
 fn schema_sources(paths: &Paths) -> Vec<(String, bool, io::Result<String>)> {
@@ -272,15 +295,14 @@ fn schema_sources(paths: &Paths) -> Vec<(String, bool, io::Result<String>)> {
     }
 
     let mods_dir = paths.ci_path("mods", None);
-    if mods_dir.is_dir() {
-        if let Ok(entries) = std::fs::read_dir(&mods_dir) {
+    if mods_dir.is_dir()
+        && let Ok(entries) = std::fs::read_dir(&mods_dir) {
             let mut extra: Vec<PathBuf> = entries
                 .flatten()
                 .map(|e| e.path())
                 .filter(|p| {
                     p.file_name()
-                        .map(|n| n.to_string_lossy().to_lowercase().ends_with(".schema.toml"))
-                        .unwrap_or(false)
+                        .is_some_and(|n| n.to_string_lossy().to_lowercase().ends_with(".schema.toml"))
                 })
                 .collect();
             extra.sort();
@@ -289,7 +311,6 @@ fn schema_sources(paths: &Paths) -> Vec<(String, bool, io::Result<String>)> {
                 sources.push((name, false, std::fs::read_to_string(&path)));
             }
         }
-    }
     sources
 }
 
@@ -303,6 +324,10 @@ fn value_to_string(v: &toml::Value) -> String {
     }
 }
 
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "setting bounds are small; f64 is exact for integers up to 2^53"
+)]
 fn as_number(v: &toml::Value) -> Option<f64> {
     match v {
         toml::Value::Integer(i) => Some(*i as f64),
@@ -396,246 +421,216 @@ fn setting_from_toml(
         option_requires,
         requires_engine: data.get("requires_engine").and_then(|v| v.as_str()).map(str::to_string),
         optional,
-        shared: data.get("shared").and_then(|v| v.as_bool()).unwrap_or(false),
-        minimum: data.get("min").and_then(as_number).unwrap_or(0.0),
-        maximum: data.get("max").and_then(as_number).unwrap_or(100.0),
+        shared: data.get("shared").and_then(toml::Value::as_bool).unwrap_or(false),
+        minimum: data.get("min").and_then(as_number).unwrap_or(DEFAULT_MINIMUM),
+        maximum: data.get("max").and_then(as_number).unwrap_or(DEFAULT_MAXIMUM),
         step: data.get("step").and_then(as_number).unwrap_or(1.0),
         suffix: data.get("suffix").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-        slider: data.get("slider").and_then(|v| v.as_bool()).unwrap_or(false),
-        combo_keys: data.get("combo_keys").and_then(|v| v.as_bool()).unwrap_or(false),
+        slider: data.get("slider").and_then(toml::Value::as_bool).unwrap_or(false),
+        combo_keys: data.get("combo_keys").and_then(toml::Value::as_bool).unwrap_or(false),
         enabled_if: data.get("enabled_if").map(parse_enabled_if),
         hint: data.get("hint").and_then(|v| v.as_str()).map(str::to_string),
-        decimals: data.get("decimals").and_then(as_number).map(|n| n as i32).unwrap_or(2),
+        decimals: data
+            .get("decimals")
+            .and_then(toml::Value::as_integer)
+            .and_then(|n| usize::try_from(n).ok())
+            .unwrap_or(2),
     })
 }
 
 fn stem(name: &str) -> String {
-    Path::new(name).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| name.to_string())
+    Path::new(name).file_stem().map_or_else(|| name.to_string(), |s| s.to_string_lossy().to_string())
 }
 
 pub fn load_catalog(paths: &Paths) -> Catalog {
     let mut cat = Catalog::default();
-    let engine_cache = EngineCache::new();
-
     for (name, is_core, content) in schema_sources(paths) {
-        let content = match content {
-            Ok(c) => c,
-            Err(e) => {
-                cat.errors.push(format!("{name}: {e}"));
-                continue;
-            }
-        };
-        let doc: toml::Value = match content.parse() {
-            Ok(v) => v,
-            Err(e) => {
-                cat.errors.push(format!("{name}: {e}"));
-                continue;
-            }
-        };
-
-        if let Some(files) = doc.get("files").and_then(|v| v.as_table()) {
-            for (k, v) in files {
-                cat.files.insert(k.clone(), value_to_string(v));
-            }
-        }
-        if let Some(list) = doc.get("not_settings").and_then(|v| v.as_array()) {
-            cat.not_settings.extend(list.iter().map(value_to_string));
-        }
-
-        // A mod counts as installed when its archive is present; schemas without [[mod]]
-        // entries fall back to their config files.
-        let mods = doc.get("mod").and_then(|v| v.as_array()).cloned().unwrap_or_default();
-        for m in &mods {
-            if let Some(desc) = m.get("description") {
-                let dat = m.get("dat").map(value_to_string).unwrap_or_default().to_lowercase();
-                cat.mod_info.insert(dat, value_to_string(desc));
-            }
-        }
-        let installed = if !mods.is_empty() {
-            mods.iter().any(|m| {
-                let dat = m.get("dat").map(value_to_string).unwrap_or_default();
-                paths.mod_installed(&dat)
-            })
-        } else {
-            doc.get("files")
-                .and_then(|v| v.as_table())
-                .map(|files| {
-                    files.values().any(|rel| paths.ci_path(&value_to_string(rel), None).is_file())
-                })
-                .unwrap_or(false)
-        };
-        let headline = doc.get("headline").map(truthy).unwrap_or(false);
-        if headline && installed {
-            if let Some(title) = doc.get("title").and_then(|v| v.as_str()) {
-                cat.headlines.push(title.to_string());
-            }
-        }
-
-        if let Some(defaults_from) = doc.get("defaults_from").and_then(|v| v.as_table()) {
-            for (fid, src) in defaults_from {
-                let dat = src.get("dat").map(value_to_string).unwrap_or_default();
-                let path = src.get("path").map(value_to_string).unwrap_or_default();
-                cat.defaults_from.insert(fid.clone(), (dat, path));
-            }
-        }
-
-        let doc_page_name = doc.get("page").and_then(|v| v.as_str()).map(str::to_string);
-        let doc_intro = doc.get("intro").and_then(|v| v.as_str());
-        if let Some(groups) = doc.get("group").and_then(|v| v.as_array()) {
-            for (gi, group) in groups.iter().enumerate() {
-                let page_name = group
-                    .get("page")
-                    .and_then(|v| v.as_str())
-                    .map(str::to_string)
-                    .or_else(|| doc_page_name.clone())
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or_else(|| stem(&name));
-                let page = cat.page(&page_name);
-                if let Some(intro) = doc_intro {
-                    if page.intro.is_empty() {
-                        page.intro = intro.to_string();
-                    }
-                }
-                let group_name = group.get("name").and_then(|v| v.as_str()).unwrap_or("Settings");
-                let settings = page.group(group_name);
-                // Collected separately, like the unknown-file errors below: `settings`
-                // still borrows `cat` (via `page`) at this point.
-                let mut group_errors = Vec::new();
-                if let Some(setting_list) = group.get("setting").and_then(|v| v.as_array()) {
-                    for (si, data) in setting_list.iter().enumerate() {
-                        let where_ = format!("{name} group {} setting {}", gi + 1, si + 1);
-                        match setting_from_toml(data, group, &where_, !is_core) {
-                            Ok(s) => settings.push(s),
-                            Err(e) => group_errors.push(e),
-                        }
-                    }
-                }
-                cat.errors.extend(group_errors);
-            }
+        match content.map_err(|e| e.to_string()).and_then(|c| c.parse::<toml::Value>().map_err(|e| e.to_string())) {
+            Ok(doc) => add_schema_doc(&mut cat, paths, &name, is_core, &doc),
+            Err(e) => cat.errors.push(format!("{name}: {e}")),
         }
     }
-
-    // Unknown-file references, collected separately so we're not borrowing `cat.pages` and
-    // `cat.errors` mutably at the same time.
-    let mut unknown_file_errors = Vec::new();
-    for page in &cat.pages {
-        for (_, settings) in &page.groups {
-            for s in settings {
-                if !cat.files.contains_key(&s.file) && s.file != "launcher" {
-                    unknown_file_errors
-                        .push(format!("{}: {} refers to unknown file {:?}", page.name, s.key, s.file));
-                }
-            }
-        }
-    }
-    cat.errors.extend(unknown_file_errors);
-
-    // Leave out what this install can't use: mod settings whose file isn't installed, and
-    // engine settings the installed fallout2-ce binary doesn't have. Pages are taken out of
-    // `cat` and rebuilt locally for the same borrowing reason as above.
-    let old_pages = std::mem::take(&mut cat.pages);
-    let mut new_pages = Vec::with_capacity(old_pages.len());
-    let mut skipped = Vec::new();
-    for mut page in old_pages {
-        let mut kept_groups = Vec::with_capacity(page.groups.len());
-        for (gname, settings) in page.groups {
-            let mut kept = Vec::with_capacity(settings.len());
-            for mut s in settings {
-                if let Some(req) = s.requires_engine.clone() {
-                    if !engine_cache.supports(paths, &req) {
-                        skipped.push(format!("{}: needs engine setting {req:?}", s.key));
-                        continue;
-                    }
-                }
-                if s.optional {
-                    let rel = cat.files.get(&s.file).cloned().unwrap_or_default();
-                    if !paths.ci_path(&rel, None).is_file() {
-                        skipped.push(format!("{rel} not installed"));
-                        continue;
-                    }
-                }
-                for (value, feature) in s.option_requires.clone() {
-                    if !engine_cache.supports(paths, &feature) {
-                        s.options.retain(|(v, _)| v != &value);
-                        skipped.push(format!("{} option {value}: needs engine setting {feature:?}", s.key));
-                    }
-                }
-                kept.push(s);
-            }
-            if !kept.is_empty() {
-                kept_groups.push((gname, kept));
-            }
-        }
-        page.groups = kept_groups;
-        new_pages.push(page);
-    }
-    cat.pages = new_pages;
-    cat.skipped.extend(skipped);
+    report_unknown_file_references(&mut cat);
+    drop_unusable_settings(&mut cat, paths, &EngineCache::new());
 
     // "Restoration Project" stays even with nothing installed yet - it's not a regular mod,
     // it gets its own always-visible tab (see the GUI port's rpu_page, once it exists).
     cat.pages.retain(|p| !p.groups.is_empty() || p.name == "Launcher" || p.name == "Restoration Project");
 
-    // Mod config files without a schema get a generated tab.
-    let covered: HashSet<PathBuf> = cat
-        .files
-        .values()
-        .cloned()
-        .chain(cat.not_settings.iter().cloned())
-        .map(|rel| {
-            let p = paths.ci_path(&rel, None);
-            p.canonicalize().unwrap_or(p)
-        })
-        .collect();
-    let mods_dir = paths.ci_path("mods", None);
-    if mods_dir.is_dir() {
-        if let Ok(entries) = std::fs::read_dir(&mods_dir) {
-            let mut ini_paths: Vec<PathBuf> = entries
-                .flatten()
-                .map(|e| e.path())
-                .filter(|p| {
-                    p.extension().map(|e| e.to_string_lossy().to_lowercase()) == Some("ini".to_string())
-                })
-                .collect();
-            ini_paths.sort();
-            for ini in ini_paths {
-                let resolved = ini.canonicalize().unwrap_or_else(|_| ini.clone());
-                if covered.contains(&resolved) {
-                    continue;
-                }
-                let ini_name = ini.file_name().unwrap().to_string_lossy().to_string();
-                let stem_name = stem(&ini_name);
-                let file_id = format!("auto_{}", sanitize_id(&stem_name.to_lowercase()));
-                cat.files.insert(file_id.clone(), format!("mods/{ini_name}"));
+    add_generated_ini_pages(&mut cat, paths);
+    cat
+}
 
-                match generate_ini_groups(&ini, &file_id) {
-                    Ok((mut groups, intro)) => {
-                        if groups.is_empty() {
-                            continue;
-                        }
-                        for (_, settings) in &mut groups {
-                            for s in settings {
-                                s.optional = true;
-                            }
-                        }
-                        let mut page = Page::new(&stem_name);
-                        page.groups = groups;
-                        page.generated = true;
-                        page.intro = format!(
-                            "Generated automatically from mods/{ini_name}. Labels and controls are \
-                             guessed from the file's comments; a schema file describes it properly. {intro}"
-                        )
-                        .trim()
-                        .to_string();
-                        cat.pages.push(page);
-                    }
-                    Err(e) => cat.errors.push(format!("{ini_name}: {e}")),
-                }
-            }
+/// Merge one parsed schema file (`name`) into the catalog: its file ids, mod descriptions,
+/// headline, defaults sources and setting groups.
+fn add_schema_doc(cat: &mut Catalog, paths: &Paths, name: &str, is_core: bool, doc: &toml::Value) {
+    if let Some(files) = doc.get("files").and_then(|v| v.as_table()) {
+        for (k, v) in files {
+            cat.files.insert(k.clone(), value_to_string(v));
+        }
+    }
+    if let Some(list) = doc.get("not_settings").and_then(|v| v.as_array()) {
+        cat.not_settings.extend(list.iter().map(value_to_string));
+    }
+
+    // A mod counts as installed when its archive is present; schemas without [[mod]]
+    // entries fall back to their config files.
+    let mods = doc.get("mod").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+    for m in &mods {
+        if let Some(desc) = m.get("description") {
+            let dat = m.get("dat").map(value_to_string).unwrap_or_default().to_lowercase();
+            cat.mod_info.insert(dat, value_to_string(desc));
+        }
+    }
+    let installed = if mods.is_empty() {
+        doc.get("files")
+            .and_then(|v| v.as_table())
+            .is_some_and(|files| files.values().any(|rel| paths.ci_path(&value_to_string(rel), None).is_file()))
+    } else {
+        mods.iter().any(|m| paths.mod_installed(&m.get("dat").map(value_to_string).unwrap_or_default()))
+    };
+    if installed
+        && doc.get("headline").is_some_and(truthy)
+        && let Some(title) = doc.get("title").and_then(|v| v.as_str())
+    {
+        cat.headlines.push(title.to_string());
+    }
+
+    if let Some(defaults_from) = doc.get("defaults_from").and_then(|v| v.as_table()) {
+        for (fid, src) in defaults_from {
+            let dat = src.get("dat").map(value_to_string).unwrap_or_default();
+            let path = src.get("path").map(value_to_string).unwrap_or_default();
+            cat.defaults_from.insert(fid.clone(), (dat, path));
         }
     }
 
-    cat
+    let doc_page_name = doc.get("page").and_then(|v| v.as_str());
+    let doc_intro = doc.get("intro").and_then(|v| v.as_str());
+    let groups = doc.get("group").and_then(|v| v.as_array()).map(Vec::as_slice).unwrap_or_default();
+    for (gi, group) in groups.iter().enumerate() {
+        let page_name = group
+            .get("page")
+            .and_then(|v| v.as_str())
+            .or(doc_page_name)
+            .filter(|s| !s.is_empty())
+            .map_or_else(|| stem(name), str::to_string);
+        let page = cat.page(&page_name);
+        if let Some(intro) = doc_intro
+            && page.intro.is_empty()
+        {
+            page.intro = intro.to_string();
+        }
+        let group_name = group.get("name").and_then(|v| v.as_str()).unwrap_or("Settings");
+        let settings = page.group(group_name);
+        // Collected separately: `settings` still borrows `cat` (via `page`) at this point.
+        let mut group_errors = Vec::new();
+        let setting_list = group.get("setting").and_then(|v| v.as_array()).map(Vec::as_slice).unwrap_or_default();
+        for (si, data) in setting_list.iter().enumerate() {
+            let where_ = format!("{name} group {} setting {}", gi + 1, si + 1);
+            match setting_from_toml(data, group, &where_, !is_core) {
+                Ok(s) => settings.push(s),
+                Err(e) => group_errors.push(e),
+            }
+        }
+        cat.errors.extend(group_errors);
+    }
+}
+
+/// Flag settings whose `file` id no schema declared (`launcher` is the launcher's own store).
+fn report_unknown_file_references(cat: &mut Catalog) {
+    let unknown: Vec<String> = cat
+        .pages
+        .iter()
+        .flat_map(|page| page.groups.iter().flat_map(|(_, settings)| settings).map(move |s| (page, s)))
+        .filter(|(_, s)| !cat.files.contains_key(&s.file) && s.file != "launcher")
+        .map(|(page, s)| format!("{}: {} refers to unknown file {:?}", page.name, s.key, s.file))
+        .collect();
+    cat.errors.extend(unknown);
+}
+
+/// Leave out what this install can't use: mod settings whose file isn't installed, and
+/// engine settings (or individual options) the installed fallout2-ce binary doesn't have.
+/// Empty groups go too. Each omission is noted in `cat.skipped`.
+fn drop_unusable_settings(cat: &mut Catalog, paths: &Paths, engine: &EngineCache) {
+    let mut skipped = Vec::new();
+    for page in &mut cat.pages {
+        for (_, settings) in &mut page.groups {
+            settings.retain_mut(|s| {
+                if let Some(req) = &s.requires_engine
+                    && !engine.supports(paths, req)
+                {
+                    skipped.push(format!("{}: needs engine setting {req:?}", s.key));
+                    return false;
+                }
+                if s.optional {
+                    let rel = cat.files.get(&s.file).cloned().unwrap_or_default();
+                    if !paths.ci_path(&rel, None).is_file() {
+                        skipped.push(format!("{rel} not installed"));
+                        return false;
+                    }
+                }
+                for (value, feature) in &s.option_requires {
+                    if !engine.supports(paths, feature) {
+                        s.options.retain(|(v, _)| v != value);
+                        skipped.push(format!("{} option {value}: needs engine setting {feature:?}", s.key));
+                    }
+                }
+                true
+            });
+        }
+        page.groups.retain(|(_, settings)| !settings.is_empty());
+    }
+    cat.skipped.extend(skipped);
+}
+
+/// Give every `mods/*.ini` that no schema covers a generated tab, guessed from its comments.
+fn add_generated_ini_pages(cat: &mut Catalog, paths: &Paths) {
+    let canonical = |rel: &str| {
+        let p = paths.ci_path(rel, None);
+        p.canonicalize().unwrap_or(p)
+    };
+    let covered: HashSet<PathBuf> =
+        cat.files.values().chain(&cat.not_settings).map(|rel| canonical(rel)).collect();
+
+    let Ok(entries) = std::fs::read_dir(paths.ci_path("mods", None)) else { return };
+    let mut ini_paths: Vec<PathBuf> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("ini")))
+        .collect();
+    ini_paths.sort();
+
+    for ini in ini_paths {
+        if covered.contains(&ini.canonicalize().unwrap_or_else(|_| ini.clone())) {
+            continue;
+        }
+        let Some(ini_name) = ini.file_name().map(|n| n.to_string_lossy().into_owned()) else { continue };
+        let stem_name = stem(&ini_name);
+        let file_id = format!("auto_{}", sanitize_id(&stem_name.to_lowercase()));
+        cat.files.insert(file_id.clone(), format!("mods/{ini_name}"));
+
+        match generate_ini_groups(&ini, &file_id) {
+            Ok((groups, _)) if groups.is_empty() => {}
+            Ok((mut groups, intro)) => {
+                for (_, settings) in &mut groups {
+                    for s in settings {
+                        s.optional = true;
+                    }
+                }
+                let mut page = Page::new(&stem_name);
+                page.groups = groups;
+                page.generated = true;
+                page.intro = format!(
+                    "Generated automatically from mods/{ini_name}. Labels and controls are \
+                     guessed from the file's comments; a schema file describes it properly. {intro}"
+                )
+                .trim()
+                .to_string();
+                cat.pages.push(page);
+            }
+            Err(e) => cat.errors.push(format!("{ini_name}: {e}")),
+        }
+    }
 }
 
 fn sanitize_id(s: &str) -> String {
@@ -753,11 +748,11 @@ fn infer_setting(
 }
 
 /// Build settings groups from an INI file's sections, keys and comments.
-fn generate_ini_groups(path: &Path, file_id: &str) -> io::Result<(Vec<(String, Vec<Setting>)>, String)> {
+fn generate_ini_groups(path: &Path, file_id: &str) -> io::Result<(Vec<SettingGroup>, String)> {
     let raw = std::fs::read(path)?;
     let text = decode_latin1(&raw);
 
-    let mut groups: Vec<(String, Vec<Setting>)> = Vec::new();
+    let mut groups: Vec<SettingGroup> = Vec::new();
     let mut preamble: Vec<String> = Vec::new();
     let mut comments: Vec<String> = Vec::new();
     let mut section: Option<String> = None;

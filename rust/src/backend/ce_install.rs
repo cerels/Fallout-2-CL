@@ -114,7 +114,7 @@ fn pick_ce_asset(body: &serde_json::Value, asset_name: &str) -> Result<(String, 
     Err(format!("No {asset_name} asset found in the latest fallout2-ce release."))
 }
 
-/// Return (url, asset_filename, published_at) for the current release build.
+/// Return (url, `asset_filename`, `published_at`) for the current release build.
 fn resolve_ce_download() -> Result<(String, String, String), String> {
     let asset = asset_for_platform()?;
     let api_url = format!("https://api.github.com/repos/{CE_REPO}/releases/tags/{CE_RELEASE_TAG}");
@@ -170,7 +170,7 @@ fn extract_members(
             }
         }
         ArchiveKind::Zip => {
-            let mut zip = zip::ZipArchive::new(std::io::Cursor::new(archive_bytes)).map_err(|e| e.to_string())?;
+            let mut zip = zip::ZipArchive::new(io::Cursor::new(archive_bytes)).map_err(|e| e.to_string())?;
             for i in 0..zip.len() {
                 let mut file = zip.by_index(i).map_err(|e| e.to_string())?;
                 if file.is_dir() {
@@ -223,8 +223,8 @@ pub fn install_ce(paths: &Paths, on_stage: &dyn Fn(&str)) -> Result<(), String> 
     save_ce_state(paths, &state).map_err(|e| e.to_string())
 }
 
-/// Shared with the other installers that drop in a downloaded binary (sonora_install,
-/// nevada_install, rpu_install).
+/// Shared with the other installers that drop in a downloaded binary (`sonora_install`,
+/// `nevada_install`, `rpu_install`).
 #[cfg(unix)]
 pub(crate) fn make_executable(path: &std::path::Path) -> io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
@@ -331,7 +331,7 @@ mod tests {
     fn extract_members_pulls_wanted_files_out_of_a_zip() {
         let mut buf = Vec::new();
         {
-            let mut writer = zip::ZipWriter::new(std::io::Cursor::new(&mut buf));
+            let mut writer = zip::ZipWriter::new(io::Cursor::new(&mut buf));
             let opts = zip::write::SimpleFileOptions::default();
             writer.start_file("fallout2-ce-windows-x64/fallout2-ce.exe", opts).unwrap();
             writer.write_all(b"exe bytes").unwrap();
@@ -377,7 +377,7 @@ mod tests {
     fn extract_members_skips_a_directory_entry_even_if_it_matches_a_wanted_zip_name() {
         let mut buf = Vec::new();
         {
-            let mut writer = zip::ZipWriter::new(std::io::Cursor::new(&mut buf));
+            let mut writer = zip::ZipWriter::new(io::Cursor::new(&mut buf));
             let opts = zip::write::SimpleFileOptions::default();
             // A directory entry named exactly like a wanted file - must not be read as if
             // it were file content.

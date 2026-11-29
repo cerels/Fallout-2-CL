@@ -8,10 +8,13 @@ use std::path::PathBuf;
 use eframe::egui;
 
 use crate::backend::dat::DatCache;
-use crate::backend::paths::{SharedPaths, PREVIEW_H, PREVIEW_W};
+use crate::backend::paths::{SharedPaths, PREVIEW_H, PREVIEW_PIXELS, PREVIEW_W};
 use crate::backend::saves::{load_palette, read_saves, SaveGame};
 use crate::gui::theme;
 use crate::gui::widgets::card;
+
+/// A save thumbnail's size in points, at 1:1.
+const PREVIEW_SIZE: egui::Vec2 = egui::vec2(PREVIEW_W as f32, PREVIEW_H as f32);
 
 pub struct PlayPage {
     pub saves: Vec<SaveGame>,
@@ -56,18 +59,15 @@ impl PlayPage {
         }
         let thumb = save.thumbnail.as_ref()?;
         let palette = self.palette.as_ref()?;
-        let (w, h) = (PREVIEW_W as usize, PREVIEW_H as usize);
-        if thumb.len() < w * h {
-            return None;
-        }
-        let pixels: Vec<egui::Color32> = thumb[..w * h]
+        let pixels: Vec<egui::Color32> = thumb
+            .get(..PREVIEW_PIXELS)?
             .iter()
-            .map(|&idx| {
-                let (r, g, b) = palette.get(idx as usize).copied().unwrap_or((0, 0, 0));
-                egui::Color32::from_rgb(r, g, b)
+            .map(|&index| {
+                let (red, green, blue) = palette.get(usize::from(index)).copied().unwrap_or((0, 0, 0));
+                egui::Color32::from_rgb(red, green, blue)
             })
             .collect();
-        let image = egui::ColorImage::new([w, h], pixels);
+        let image = egui::ColorImage::new([usize::from(PREVIEW_W), usize::from(PREVIEW_H)], pixels);
         let handle = ctx.load_texture(format!("save-{}", save.slot), image, egui::TextureOptions::NEAREST);
         self.textures.insert(save.path.clone(), handle.clone());
         Some(handle)
@@ -81,40 +81,36 @@ impl PlayPage {
         card(ui, "Continue", |ui| {
             ui.horizontal(|ui| {
                 let selected = self.selected().cloned();
-                if let Some(save) = &selected {
-                    if let Some(tex) = self.texture_for(ctx, save) {
-                        let size = egui::vec2(PREVIEW_W as f32 * 1.4, PREVIEW_H as f32 * 1.4);
+                if let Some(save) = &selected
+                    && let Some(tex) = self.texture_for(ctx, save) {
+                        let size = egui::vec2(PREVIEW_SIZE.x * 1.4, PREVIEW_SIZE.y * 1.4);
                         ui.add(egui::Image::new(&tex).fit_to_exact_size(size));
                     }
-                }
                 ui.vertical(|ui| {
-                    match &selected {
-                        Some(save) => {
-                            ui.label(theme::bold(&save.name).size(16.0).color(theme::STRONG_TEXT));
-                            ui.label(egui::RichText::new(&save.location).color(theme::accent(ui)));
-                            if !save.description.is_empty() {
-                                ui.label(
-                                    egui::RichText::new(format!("\u{201c}{}\u{201d}", save.description))
-                                        .color(theme::MUTED),
-                                );
-                            }
+                    if let Some(save) = &selected {
+                        ui.label(theme::bold(&save.name).size(16.0).color(theme::STRONG_TEXT));
+                        ui.label(egui::RichText::new(&save.location).color(theme::accent(ui)));
+                        if !save.description.is_empty() {
                             ui.label(
-                                egui::RichText::new(format!(
-                                    "{} \u{b7} Slot {} \u{b7} saved {}",
-                                    save.game_date,
-                                    save.slot,
-                                    time_ago(save.mtime)
-                                ))
-                                .color(theme::MUTED),
-                            );
-                        }
-                        None => {
-                            ui.label(theme::bold("Main menu").size(16.0).color(theme::STRONG_TEXT));
-                            ui.label(
-                                egui::RichText::new("Start a new game, load a save, or change options in-game.")
+                                egui::RichText::new(format!("\u{201c}{}\u{201d}", save.description))
                                     .color(theme::MUTED),
                             );
                         }
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "{} \u{b7} Slot {} \u{b7} saved {}",
+                                save.game_date,
+                                save.slot,
+                                time_ago(save.mtime)
+                            ))
+                            .color(theme::MUTED),
+                        );
+                    } else {
+                        ui.label(theme::bold("Main menu").size(16.0).color(theme::STRONG_TEXT));
+                        ui.label(
+                            egui::RichText::new("Start a new game, load a save, or change options in-game.")
+                                .color(theme::MUTED),
+                        );
                     }
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
@@ -174,7 +170,7 @@ fn save_card(
     texture: Option<&egui::TextureHandle>,
     selected: bool,
 ) -> egui::Response {
-    let width = PREVIEW_W as f32 + 24.0;
+    let width = PREVIEW_SIZE.x + 24.0;
     let fill = if selected { egui::Color32::from_rgb(0x17, 0x26, 0x1a) } else { egui::Color32::from_rgb(0x0f, 0x17, 0x11) };
     let stroke_color = if selected { theme::accent(ui) } else { egui::Color32::from_rgb(0x1f, 0x33, 0x24) };
 
@@ -188,10 +184,10 @@ fn save_card(
         .show(ui, |ui| {
             ui.set_width(width - 24.0);
             if let Some(tex) = texture {
-                ui.add(egui::Image::new(tex).fit_to_exact_size(egui::vec2(PREVIEW_W as f32, PREVIEW_H as f32)));
+                ui.add(egui::Image::new(tex).fit_to_exact_size(PREVIEW_SIZE));
             } else {
                 let (rect, _) =
-                    ui.allocate_exact_size(egui::vec2(PREVIEW_W as f32, PREVIEW_H as f32), egui::Sense::hover());
+                    ui.allocate_exact_size(PREVIEW_SIZE, egui::Sense::hover());
                 ui.painter().rect_filled(rect, 4.0, egui::Color32::from_rgb(0x0a, 0x0f, 0x0b));
             }
             ui.label(theme::bold(format!("{}  \u{b7} slot {}", save.name, save.slot)).color(theme::STRONG_TEXT));

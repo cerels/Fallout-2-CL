@@ -13,6 +13,7 @@ pub mod ini_file;
 pub mod keys;
 pub mod launch;
 pub mod launch_option;
+pub mod log;
 pub mod mod_catalog;
 pub mod nevada_install;
 pub mod rpu_install;

@@ -5,6 +5,7 @@
 
 use super::campaigns::{self, Campaign};
 use super::ini_file::IniFile;
+use super::log;
 use super::paths::Paths;
 use super::schema::{self, Setting};
 
@@ -22,12 +23,11 @@ fn read_value(f: &IniFile, s: &Setting) -> Option<String> {
 
 fn write_value(f: &mut IniFile, s: &Setting, value: &str) {
     if s.kind == "resolution" {
-        if let Some((kx, ky)) = s.key.split_once('|') {
-            if let Some((x, y)) = value.to_lowercase().split_once('x') {
+        if let Some((kx, ky)) = s.key.split_once('|')
+            && let Some((x, y)) = value.to_lowercase().split_once('x') {
                 f.set(&s.section, kx, x);
                 f.set(&s.section, ky, y);
             }
-        }
     } else {
         f.set(&s.section, &s.key, value);
     }
@@ -70,14 +70,14 @@ pub fn seed_new_campaign(paths: &Paths, new_campaign: &Campaign) {
         let source_file = match IniFile::open(source_path) {
             Ok(f) => f,
             Err(e) => {
-                eprintln!("shared settings: couldn't read {rel} from {}: {e}", source.name);
+                log::warning(format_args!("shared settings: couldn't read {rel} from {}: {e}", source.name));
                 continue;
             }
         };
         let mut dest_file = match IniFile::open(dest_path) {
             Ok(f) => f,
             Err(e) => {
-                eprintln!("shared settings: couldn't open {rel} for {}: {e}", new_campaign.name);
+                log::warning(format_args!("shared settings: couldn't open {rel} for {}: {e}", new_campaign.name));
                 continue;
             }
         };
@@ -87,7 +87,7 @@ pub fn seed_new_campaign(paths: &Paths, new_campaign: &Campaign) {
             }
         }
         if let Err(e) = dest_file.save() {
-            eprintln!("shared settings: couldn't seed {rel} for {}: {e}", new_campaign.name);
+            log::warning(format_args!("shared settings: couldn't seed {rel} for {}: {e}", new_campaign.name));
         }
     }
 }

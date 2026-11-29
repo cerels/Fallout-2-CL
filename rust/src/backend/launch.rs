@@ -14,16 +14,14 @@ pub fn launcher_prefs(paths: &Paths) -> io::Result<IniFile> {
 
 /// Command-line arguments for fallout2-ce for a launch mode.
 pub fn game_args(paths: &Paths, mode: &str, slot: Option<u32>) -> Vec<String> {
-    if mode == "slot" {
-        if let Some(slot) = slot {
+    if mode == "slot"
+        && let Some(slot) = slot {
             return vec![format!("--dev-load-game={slot}")];
         }
-    }
-    if mode == "continue" {
-        if let Some(save) = read_saves(paths).first() {
+    if mode == "continue"
+        && let Some(save) = read_saves(paths).first() {
             return vec![format!("--dev-load-game={}", save.slot)];
         }
-    }
     Vec::new()
 }
 

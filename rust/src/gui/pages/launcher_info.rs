@@ -47,12 +47,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         let bin_path = app.paths.game_bin();
         let bin_name = bin_path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         let engine = if bin_path.is_file() {
-            let mut s = format!("Fallout 2 Community Edition ({bin_name})");
-            if let Some(published) = load_ce_state(&app.paths).get("published_at") {
-                let date = &published[..published.len().min(10)];
-                s.push_str(&format!(" \u{b7} installed build from {date}"));
-            }
-            s
+            let build = load_ce_state(&app.paths)
+                .get("published_at")
+                .map(|published| format!(" \u{b7} installed build from {}", &published[..published.len().min(10)]))
+                .unwrap_or_default();
+            format!("Fallout 2 Community Edition ({bin_name}){build}")
         } else if needs_ce_install(&app.paths) {
             "Not installed yet \u{2014} press Play to download and install it".to_string()
         } else {

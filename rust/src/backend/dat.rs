@@ -41,13 +41,12 @@ impl DatCache {
             self.dirs.borrow_mut().insert(dat.to_path_buf(), entries);
         }
 
-        let entry = match self.dirs.borrow()[dat].get(&name.to_lowercase()) {
-            Some(&entry) => entry,
-            None => return Ok(None),
+        let Some(&entry) = self.dirs.borrow()[dat].get(&name.to_lowercase()) else {
+            return Ok(None);
         };
 
         let mut file = File::open(dat)?;
-        file.seek(SeekFrom::Start(entry.offset as u64))?;
+        file.seek(SeekFrom::Start(u64::from(entry.offset)))?;
         let mut raw = vec![0u8; entry.packed_size as usize];
         file.read_exact(&mut raw)?;
 
@@ -71,8 +70,8 @@ fn read_directory(dat: &Path) -> io::Result<HashMap<String, DatEntry>> {
     let tree_size = u32::from_le_bytes(footer[0..4].try_into().unwrap());
     let dat_size = u32::from_le_bytes(footer[4..8].try_into().unwrap());
 
-    let tree_offset = (dat_size as u64)
-        .checked_sub(8 + tree_size as u64)
+    let tree_offset = u64::from(dat_size)
+        .checked_sub(8 + u64::from(tree_size))
         .ok_or_else(|| invalid("DAT tree size exceeds the file size"))?;
     file.seek(SeekFrom::Start(tree_offset))?;
     let mut tree = vec![0u8; tree_size as usize];
@@ -113,38 +112,42 @@ pub fn parse_ini_text(text: &str) -> HashMap<(String, String), String> {
     let mut section = String::new();
     for line in text.lines() {
         let t = line.trim();
-        if let Some(rest) = t.strip_prefix('[') {
-            if let Some(end) = rest.find(']') {
+        if let Some(rest) = t.strip_prefix('[')
+            && let Some(end) = rest.find(']') {
                 section = rest[..end].trim().to_lowercase();
                 continue;
             }
-        }
-        if t.contains('=') && !t.starts_with(';') && !t.starts_with('#') {
-            if let Some((k, v)) = t.split_once('=') {
+        if t.contains('=') && !t.starts_with(';') && !t.starts_with('#')
+            && let Some((k, v)) = t.split_once('=') {
                 values.insert((section.clone(), k.trim().to_lowercase()), v.trim().to_string());
             }
-        }
     }
     values
 }
 
+/// DAT2 archive builders shared by every test that needs a `.dat` on disk.
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use flate2::write::ZlibEncoder;
+pub mod test_fixtures {
     use flate2::Compression;
+    use flate2::write::ZlibEncoder;
     use std::io::Write;
+
+    /// `n` as the little-endian u32 the DAT2 format stores sizes/offsets as. Test archives are
+    /// tiny, so a value that doesn't fit is a bug in the test itself.
+    pub fn le_u32(n: usize) -> [u8; 4] {
+        u32::try_from(n).expect("test archive field fits in a u32").to_le_bytes()
+    }
 
     /// Builds a minimal, valid DAT2 archive in memory: one uncompressed and one
     /// zlib-compressed entry, laid out the way Fallout 2's DAT2 format expects
     /// (`data..., tree, tree_size:u32, dat_size:u32`, all little-endian).
-    fn build_dat(entries: &[(&str, &[u8], bool)]) -> Vec<u8> {
+    pub fn build_dat(entries: &[(&str, &[u8], bool)]) -> Vec<u8> {
         let mut file_data = Vec::new();
         let mut tree = Vec::new();
         let mut descriptors = Vec::new();
 
         for &(name, content, compress) in entries {
-            let offset = file_data.len() as u32;
+            let offset = file_data.len();
             let stored = if compress {
                 let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
                 encoder.write_all(content).unwrap();
@@ -152,28 +155,34 @@ mod tests {
             } else {
                 content.to_vec()
             };
-            let packed_size = stored.len() as u32;
+            let packed_size = stored.len();
             file_data.extend_from_slice(&stored);
-            descriptors.push((name, content.len() as u32, packed_size, offset, compress));
+            descriptors.push((name, content.len(), packed_size, offset, compress));
         }
 
-        tree.extend_from_slice(&(descriptors.len() as u32).to_le_bytes());
+        tree.extend_from_slice(&le_u32(descriptors.len()));
         for (name, real_size, packed_size, offset, compress) in descriptors {
-            tree.extend_from_slice(&(name.len() as u32).to_le_bytes());
+            tree.extend_from_slice(&le_u32(name.len()));
             tree.extend_from_slice(name.as_bytes());
-            tree.push(if compress { 1 } else { 0 });
-            tree.extend_from_slice(&real_size.to_le_bytes());
-            tree.extend_from_slice(&packed_size.to_le_bytes());
-            tree.extend_from_slice(&offset.to_le_bytes());
+            tree.push(u8::from(compress));
+            tree.extend_from_slice(&le_u32(real_size));
+            tree.extend_from_slice(&le_u32(packed_size));
+            tree.extend_from_slice(&le_u32(offset));
         }
 
         let mut archive = file_data;
         archive.extend_from_slice(&tree);
-        let dat_size = (archive.len() + 8) as u32;
-        archive.extend_from_slice(&(tree.len() as u32).to_le_bytes());
-        archive.extend_from_slice(&dat_size.to_le_bytes());
+        let dat_size = le_u32(archive.len() + 8);
+        archive.extend_from_slice(&le_u32(tree.len()));
+        archive.extend_from_slice(&dat_size);
         archive
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::test_fixtures::{build_dat, le_u32};
+    use super::*;
 
     fn write_dat(entries: &[(&str, &[u8], bool)]) -> (tempfile::TempDir, PathBuf) {
         let tmp = tempfile::tempdir().unwrap();
@@ -260,9 +269,9 @@ mod tests {
         let mut tree = Vec::new();
         tree.extend_from_slice(&500u32.to_le_bytes()); // count, but no entry data follows
         let mut archive = tree.clone();
-        let dat_size = (archive.len() + 8) as u32;
-        archive.extend_from_slice(&(tree.len() as u32).to_le_bytes());
-        archive.extend_from_slice(&dat_size.to_le_bytes());
+        let dat_size = le_u32(archive.len() + 8);
+        archive.extend_from_slice(&le_u32(tree.len()));
+        archive.extend_from_slice(&dat_size);
         std::fs::write(&path, &archive).unwrap();
         let cache = DatCache::new();
         assert_eq!(cache.read(&path, "x"), None);
@@ -279,7 +288,7 @@ mod tests {
     fn parse_ini_text_ignores_comments_and_keys_before_any_section() {
         let values = parse_ini_text("loose=1\n# c\n[Section]\nkey=value\n");
         assert_eq!(values.len(), 2);
-        assert_eq!(values.get(&("".into(), "loose".into())), Some(&"1".to_string()));
+        assert_eq!(values.get(&(String::new(), "loose".into())), Some(&"1".to_string()));
         assert_eq!(values.get(&("section".into(), "key".into())), Some(&"value".to_string()));
     }
 

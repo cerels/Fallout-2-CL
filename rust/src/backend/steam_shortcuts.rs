@@ -260,9 +260,10 @@ fn add_non_steam_game_in(
         r.insert("shortcuts".to_string(), VdfValue::Map(VdfMap::new()));
         r
     };
-    let shortcuts = match root.entry("shortcuts".to_string()).or_insert_with(|| VdfValue::Map(VdfMap::new())) {
-        VdfValue::Map(m) => m,
-        _ => return Err("shortcuts.vdf: top-level \"shortcuts\" is not a map".to_string()),
+    let VdfValue::Map(shortcuts) =
+        root.entry("shortcuts".to_string()).or_insert_with(|| VdfValue::Map(VdfMap::new()))
+    else {
+        return Err("shortcuts.vdf: top-level \"shortcuts\" is not a map".to_string());
     };
 
     let exe_quoted = format!("\"{}\"", exe.display());

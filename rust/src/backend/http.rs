@@ -8,7 +8,7 @@ use std::io::Read;
 use std::time::Duration;
 
 /// How long a download may go without receiving a single byte before it's abandoned.
-pub const DOWNLOAD_STALL_TIMEOUT: Duration = Duration::from_secs(60);
+pub const DOWNLOAD_STALL_TIMEOUT: Duration = Duration::from_mins(1);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Download `url`'s body. `stall_timeout` bounds how long any single read may wait for data,
@@ -25,6 +25,11 @@ pub fn get_bytes(url: &str, stall_timeout: Duration) -> Result<Vec<u8>, String> 
     let mut bytes = Vec::new();
     resp.into_reader().read_to_end(&mut bytes).map_err(|e| e.to_string())?;
     Ok(bytes)
+}
+
+/// Whether a release asset's file name ends in `.zip`, in any letter case.
+pub fn has_zip_extension(name: &str) -> bool {
+    std::path::Path::new(name).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("zip"))
 }
 
 pub fn get_json(url: &str, timeout: Duration) -> Result<serde_json::Value, String> {

@@ -64,7 +64,7 @@ pub fn is_installed(paths: &Paths) -> bool {
 /// detect this by file presence alone (undat's file list could change release to release),
 /// so this is our own bookkeeping, same as CE's/RPU's install state files.
 pub fn has_fallout1_data(paths: &Paths) -> bool {
-    load_ettu_state(paths).get("fallout1_data_extracted").and_then(|v| v.as_bool()).unwrap_or(false)
+    load_ettu_state(paths).get("fallout1_data_extracted").and_then(serde_json::Value::as_bool).unwrap_or(false)
 }
 
 /// Pick the `Fallout1in2.zip` asset and the release tag out of a "latest release" API
@@ -111,15 +111,14 @@ pub fn check_for_update(paths: &Paths) -> Option<String> {
 /// `install_ettu` so the "has the release layout changed?" sanity check is testable against
 /// a synthetic archive.
 fn top_level_folders(bytes: &[u8]) -> Result<HashSet<String>, String> {
-    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|e| e.to_string())?;
+    let mut zip = zip::ZipArchive::new(io::Cursor::new(bytes)).map_err(|e| e.to_string())?;
     let mut top_level = HashSet::new();
     for i in 0..zip.len() {
         let name = zip.by_index(i).map_err(|e| e.to_string())?.name().to_string();
-        if let Some(first) = name.split('/').next() {
-            if !first.is_empty() {
+        if let Some(first) = name.split('/').next()
+            && !first.is_empty() {
                 top_level.insert(first.to_string());
             }
-        }
     }
     Ok(top_level)
 }
@@ -145,7 +144,7 @@ pub fn install_ettu(paths: &Paths, on_stage: &dyn Fn(&str)) -> Result<(), String
         ));
     }
 
-    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).map_err(|e| e.to_string())?;
+    let mut zip = zip::ZipArchive::new(io::Cursor::new(&bytes)).map_err(|e| e.to_string())?;
     zip.extract(paths.launcher_dir()).map_err(|e| e.to_string())?;
 
     if cfg!(target_os = "linux") {
@@ -276,7 +275,7 @@ pub fn extract_fallout1_data(paths: &Paths, master_dat: &Path) -> Result<(), Str
         &root,
         // Generous: unpacking MASTER.DAT is disk-bound and slow on HDDs / under antivirus
         // scanning. The timeout is only a backstop against a truly hung extractor.
-        Duration::from_secs(1800),
+        Duration::from_mins(30),
     )?;
     if !output.success {
         let message = [&output.stdout, &output.stderr]
@@ -343,7 +342,7 @@ mod tests {
 
     fn build_zip(entries: &[&str]) -> Vec<u8> {
         let mut buf = Vec::new();
-        let mut writer = zip::ZipWriter::new(std::io::Cursor::new(&mut buf));
+        let mut writer = zip::ZipWriter::new(io::Cursor::new(&mut buf));
         let opts = zip::write::SimpleFileOptions::default();
         for &name in entries {
             if name.ends_with('/') {
@@ -397,9 +396,9 @@ mod tests {
 
     #[cfg(unix)]
     fn write_undat_script(paths: &Paths, body: &str) {
+        use std::os::unix::fs::PermissionsExt;
         let script = ettu_root(paths).join("undat.sh");
         std::fs::write(&script, format!("#!/bin/sh\n{body}\n")).unwrap();
-        use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
 
