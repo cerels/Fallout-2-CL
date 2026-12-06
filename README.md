@@ -51,7 +51,8 @@ real labeled controls instead of raw config text, manage your mods and saves, an
   game.
 - A real save picker. Thumbnails, character name, location, in-game date. Continue your most
   recent save, jump to a specific one, or start at the main menu. No more guessing which `SLOT03`
-  is the right one.
+  is the right one. Back up, export as a .zip, or delete any save from the same page; deleting asks
+  first and keeps a copy in `backup/launcher/saves/`.
 - Mods, managed. Enable, disable and reorder your load order. Mods the launcher knows about (the
   ones `fallout2-ce` itself explicitly supports) show up with one-click Download, and later Update
   or Delete, even before you have them installed. Disabling a mod keeps it on disk (it's commented
@@ -112,7 +113,7 @@ there, which this launcher doesn't automate), but everything else works the same
   know roughly what you're looking for but not which tab it's on.
 - Mods: your load order, drag-to-reorder, plus the catalog of mods the launcher can fetch and
   install directly.
-- Play: your save picker, and the big Launch button.
+- Play: your save picker (with back up, export and delete), and the big Launch button.
 
 ## Command-line options
 

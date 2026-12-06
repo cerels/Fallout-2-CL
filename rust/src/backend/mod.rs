@@ -20,6 +20,7 @@ pub mod mod_catalog;
 pub mod nevada_install;
 pub mod paths;
 pub mod rpu_install;
+pub mod save_files;
 pub mod saves;
 pub mod schema;
 pub mod self_update;

@@ -1,6 +1,8 @@
 //! The Play page: continue/menu choice and the save-game picker with thumbnails. Ported
 //! from the Python `gui/play_page.py`; the manual grid-column math it needed for Qt's
 //! retained layout is gone - `egui::Ui::horizontal_wrapped` reflows on its own every frame.
+//! The selected save also gets Back up / Export / Delete buttons; the page only reports which
+//! one was pressed (`PlayAction`) and `App` does the work through `backend::save_files`.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -8,13 +10,29 @@ use std::path::PathBuf;
 use eframe::egui;
 
 use crate::backend::dat::DatCache;
+use crate::backend::log;
 use crate::backend::paths::{PREVIEW_H, PREVIEW_PIXELS, PREVIEW_W, SharedPaths};
+use crate::backend::save_files::{backup_save, delete_save, export_save, suggested_export_name};
 use crate::backend::saves::{SaveGame, load_palette, read_saves};
+use crate::gui::app::{App, ConfirmAction, PendingConfirm};
+use crate::gui::errors::friendly;
+use crate::gui::store::timestamp_now;
 use crate::gui::theme;
 use crate::gui::widgets::card;
 
 /// A save thumbnail's size in points, at 1:1.
 const PREVIEW_SIZE: egui::Vec2 = egui::vec2(PREVIEW_W as f32, PREVIEW_H as f32);
+
+/// What the player asked for on the Play page this frame, handed back to `App`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlayAction {
+    None,
+    /// A save was double-clicked: same as pressing Play.
+    PlayNow,
+    BackUp(u32),
+    Export(u32),
+    Delete(u32),
+}
 
 pub struct PlayPage {
     pub saves: Vec<SaveGame>,
@@ -42,6 +60,11 @@ impl PlayPage {
             "continue" => "CONTINUE  \u{25b6}".to_string(),
             _ => format!("LOAD SLOT {}  \u{25b6}", self.slot.unwrap_or(0)),
         }
+    }
+
+    /// The save in `slot`, if there is one.
+    pub fn save_in_slot(&self, slot: u32) -> Option<&SaveGame> {
+        self.saves.iter().find(|s| s.slot == slot)
     }
 
     fn selected(&self) -> Option<&SaveGame> {
@@ -73,10 +96,10 @@ impl PlayPage {
         Some(handle)
     }
 
-    /// Draws the page. Returns `true` if a save was double-clicked - the caller (the bottom
-    /// bar's Play button lives in `App`, not here) treats that the same as pressing Play.
-    pub fn show(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) -> bool {
-        let mut play_now = false;
+    /// Draws the page and returns what the player asked for. The caller (the bottom bar's
+    /// Play button lives in `App`, not here) treats `PlayNow` the same as pressing Play.
+    pub fn show(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) -> PlayAction {
+        let mut action = PlayAction::None;
 
         card(ui, "Continue", |ui| {
             ui.horizontal(|ui| {
@@ -106,6 +129,19 @@ impl PlayPage {
                             ))
                             .color(theme::MUTED),
                         );
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            if ui.button("Back up").on_hover_text("Copy this slot to backup/launcher/saves/").clicked()
+                            {
+                                action = PlayAction::BackUp(save.slot);
+                            }
+                            if ui.button("Export\u{2026}").on_hover_text("Save this slot as a .zip file").clicked() {
+                                action = PlayAction::Export(save.slot);
+                            }
+                            if ui.button(egui::RichText::new("Delete").color(theme::DANGER)).clicked() {
+                                action = PlayAction::Delete(save.slot);
+                            }
+                        });
                     } else {
                         ui.label(theme::bold("Main menu").size(16.0).color(theme::STRONG_TEXT));
                         ui.label(
@@ -139,7 +175,7 @@ impl PlayPage {
                 return;
             }
             ui.label(
-                egui::RichText::new("Click a save to load it instead, or double-click to start right away.")
+                egui::RichText::new("Click a save to pick it (then back it up, export or delete it above), or double-click to start right away.")
                     .color(theme::MUTED),
             );
             ui.add_space(6.0);
@@ -155,13 +191,76 @@ impl PlayPage {
                     }
                     if response.double_clicked() {
                         self.choose("slot", Some(save.slot));
-                        play_now = true;
+                        action = PlayAction::PlayNow;
                     }
                 }
             });
         });
 
-        play_now
+        action
+    }
+}
+
+/// Carries out a Back up / Export / Delete press from the Play page. Delete only asks first;
+/// `delete_save_now` runs once the player confirms.
+pub(crate) fn handle_save_action(app: &mut App, action: PlayAction) {
+    let slot = match action {
+        PlayAction::BackUp(slot) | PlayAction::Export(slot) | PlayAction::Delete(slot) => slot,
+        PlayAction::None | PlayAction::PlayNow => return,
+    };
+    let Some(save) = app.play.save_in_slot(slot).cloned() else { return };
+    match action {
+        PlayAction::BackUp(_) => match backup_save(&app.paths, &save, &timestamp_now()) {
+            Ok(dest) => {
+                log::info(format_args!("save slot {slot} backed up to {}", dest.display()));
+                app.info_dialog = Some(("Save backed up".to_string(), format!("Copied to {}", dest.display())));
+            }
+            Err(e) => app.error_dialog = Some(("Couldn't back up the save".to_string(), friendly(&e))),
+        },
+        PlayAction::Export(_) => export_with_dialog(app, &save),
+        PlayAction::Delete(_) => {
+            app.pending_confirm = Some(PendingConfirm {
+                title: "Delete save".to_string(),
+                message: format!(
+                    "Delete \u{201c}{}\u{201d} in slot {slot}? A copy is kept in backup/launcher/saves/ \
+                     in case you change your mind.",
+                    save.name
+                ),
+                action: ConfirmAction::DeleteSave(slot),
+            });
+        }
+        PlayAction::None | PlayAction::PlayNow => {}
+    }
+}
+
+fn export_with_dialog(app: &mut App, save: &SaveGame) {
+    let Some(dest) = rfd::FileDialog::new()
+        .set_title("Export save")
+        .set_file_name(suggested_export_name(save))
+        .add_filter("Zip archive", &["zip"])
+        .save_file()
+    else {
+        return;
+    };
+    match export_save(&app.paths, save, &dest) {
+        Ok(()) => {
+            log::info(format_args!("save slot {} exported to {}", save.slot, dest.display()));
+            app.info_dialog = Some(("Save exported".to_string(), format!("Saved to {}", dest.display())));
+        }
+        Err(e) => app.error_dialog = Some(("Couldn't export the save".to_string(), friendly(&e))),
+    }
+}
+
+/// Deletes a save the player already confirmed via `ConfirmAction::DeleteSave`, then reloads
+/// the save list.
+pub(crate) fn delete_save_now(app: &mut App, slot: u32) {
+    let Some(save) = app.play.save_in_slot(slot).cloned() else { return };
+    match delete_save(&app.paths, &save, &timestamp_now()) {
+        Ok(backup) => {
+            log::info(format_args!("save slot {slot} deleted, copy kept at {}", backup.display()));
+            app.play = PlayPage::new(&app.paths);
+        }
+        Err(e) => app.error_dialog = Some(("Couldn't delete the save".to_string(), friendly(&e))),
     }
 }
 
