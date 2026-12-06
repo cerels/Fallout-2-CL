@@ -140,14 +140,14 @@ pub fn check_for_update(paths: &Paths) -> Option<String> {
 /// archive that wraps everything in one directory, regardless of tar vs. zip. Split out from
 /// `install_ce` so it's testable against synthetic in-memory archives.
 fn extract_members(
-    archive_bytes: &[u8],
+    archive: impl Read + io::Seek,
     kind: ArchiveKind,
     wanted: &HashSet<&str>,
 ) -> Result<std::collections::HashMap<String, Vec<u8>>, String> {
     let mut found = std::collections::HashMap::new();
     match kind {
         ArchiveKind::Tar => {
-            let gz = flate2::read::GzDecoder::new(archive_bytes);
+            let gz = flate2::read::GzDecoder::new(archive);
             let mut archive = tar::Archive::new(gz);
             for entry in archive.entries().map_err(|e| e.to_string())? {
                 let mut entry = entry.map_err(|e| e.to_string())?;
@@ -165,7 +165,7 @@ fn extract_members(
             }
         }
         ArchiveKind::Zip => {
-            let mut zip = zip::ZipArchive::new(io::Cursor::new(archive_bytes)).map_err(|e| e.to_string())?;
+            let mut zip = zip::ZipArchive::new(archive).map_err(|e| e.to_string())?;
             for i in 0..zip.len() {
                 let mut file = zip.by_index(i).map_err(|e| e.to_string())?;
                 if file.is_dir() {
@@ -189,11 +189,11 @@ fn extract_members(
 pub fn install_ce(paths: &Paths, on_stage: &dyn Fn(&str)) -> Result<(), String> {
     let asset = asset_for_platform()?;
     let (url, filename, published_at) = resolve_ce_download()?;
-    let bytes = super::http::get_bytes(&url, super::http::DOWNLOAD_STALL_TIMEOUT)?;
+    let archive = super::staging::download(paths, &url, "ce")?;
     on_stage("Installing\u{2026}");
 
     let wanted: HashSet<&str> = [asset.bin_name, "ce.dat"].into_iter().collect();
-    let members = extract_members(&bytes, asset.kind, &wanted)?;
+    let members = extract_members(archive.open()?, asset.kind, &wanted)?;
     let mut missing: Vec<&&str> = wanted.iter().filter(|w| !members.contains_key(**w)).collect();
     if !missing.is_empty() {
         missing.sort();
@@ -312,7 +312,7 @@ mod tests {
             ("fallout2-ce-linux-x64/README.md", b"ignored"),
         ]);
         let wanted: HashSet<&str> = ["fallout2-ce", "ce.dat"].into_iter().collect();
-        let members = extract_members(&archive, ArchiveKind::Tar, &wanted).unwrap();
+        let members = extract_members(io::Cursor::new(&archive), ArchiveKind::Tar, &wanted).unwrap();
         assert_eq!(members.len(), 2);
         assert_eq!(members["fallout2-ce"], b"binary bytes");
         assert_eq!(members["ce.dat"], b"dat bytes");
@@ -331,7 +331,7 @@ mod tests {
             writer.finish().unwrap();
         }
         let wanted: HashSet<&str> = ["fallout2-ce.exe", "ce.dat"].into_iter().collect();
-        let members = extract_members(&buf, ArchiveKind::Zip, &wanted).unwrap();
+        let members = extract_members(io::Cursor::new(&buf), ArchiveKind::Zip, &wanted).unwrap();
         assert_eq!(members.len(), 2);
         assert_eq!(members["fallout2-ce.exe"], b"exe bytes");
     }
@@ -347,7 +347,7 @@ mod tests {
             ("fallout2-ce-linux-x64/ce.dat", b"this one matches"),
         ]);
         let wanted: HashSet<&str> = ["fallout2-ce", "ce.dat"].into_iter().collect();
-        let members = extract_members(&archive, ArchiveKind::Tar, &wanted).unwrap();
+        let members = extract_members(io::Cursor::new(&archive), ArchiveKind::Tar, &wanted).unwrap();
         assert_eq!(members.len(), 1);
         assert_eq!(members["ce.dat"], b"this one matches");
     }
@@ -359,7 +359,7 @@ mod tests {
         // match doesn't silently fabricate an entry for the missing file.
         let archive = build_tar_gz(&[("fallout2-ce-linux-x64/fallout2-ce", b"binary bytes")]);
         let wanted: HashSet<&str> = ["fallout2-ce", "ce.dat"].into_iter().collect();
-        let members = extract_members(&archive, ArchiveKind::Tar, &wanted).unwrap();
+        let members = extract_members(io::Cursor::new(&archive), ArchiveKind::Tar, &wanted).unwrap();
         assert_eq!(members.len(), 1);
         assert!(!members.contains_key("ce.dat"));
     }
@@ -376,7 +376,7 @@ mod tests {
             writer.finish().unwrap();
         }
         let wanted: HashSet<&str> = ["ce.dat"].into_iter().collect();
-        let members = extract_members(&buf, ArchiveKind::Zip, &wanted).unwrap();
+        let members = extract_members(io::Cursor::new(&buf), ArchiveKind::Zip, &wanted).unwrap();
         assert!(members.is_empty());
     }
 

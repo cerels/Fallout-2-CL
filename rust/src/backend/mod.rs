@@ -4,6 +4,7 @@
 //! Each module here is a 1:1 behavioral port of its Python counterpart of the same name;
 //! only the implementation idioms change to fit Rust.
 
+pub mod archive;
 pub mod campaigns;
 pub mod ce_install;
 pub mod dat;
@@ -23,4 +24,5 @@ pub mod schema;
 pub mod self_update;
 pub mod shared_settings;
 pub mod sonora_install;
+pub mod staging;
 pub mod steam_shortcuts;

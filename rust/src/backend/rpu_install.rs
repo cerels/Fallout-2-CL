@@ -22,14 +22,16 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::io::{self, Read};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use super::archive::safe_entry_parts;
 use super::dat::parse_ini_text;
 use super::http::has_zip_extension;
 use super::ini_file::IniFile;
 use super::mod_catalog::{delete_mod_files, enable_mod_file};
 use super::paths::Paths;
+use super::staging;
 
 const RPU_REPO: &str = "BGforgeNet/Fallout2_Restoration_Project";
 
@@ -135,12 +137,13 @@ pub fn check_for_rpu_update(paths: &Paths) -> Option<String> {
 /// for why most of the archive is skipped. Everything directly under `mods/` is wanted
 /// except `mods_order.txt` itself, which must never overwrite the user's own load order.
 /// `parts` is assumed non-empty (callers only reach this after checking that).
-fn wanted_dest(paths: &Paths, parts: &[String]) -> Option<PathBuf> {
+/// `root` is the folder being extracted into (a staging folder, see `install_rpu`).
+fn wanted_dest(paths: &Paths, root: &Path, parts: &[String]) -> Option<PathBuf> {
     if parts[0] == "appearance" || (parts.len() >= 2 && parts[0] == "data" && parts[1] == "sound") {
-        return Some(paths.ci_path(&parts.join("/"), None));
+        return Some(paths.ci_path(&parts.join("/"), Some(root)));
     }
     if parts[0] == "mods" && parts.len() == 2 && parts[1].to_lowercase() != "mods_order.txt" {
-        return Some(paths.ci_path(&format!("mods/{}", parts[1]), None));
+        return Some(paths.ci_path(&format!("mods/{}", parts[1]), Some(root)));
     }
     None
 }
@@ -176,20 +179,25 @@ fn apply_rpu_ddraw_settings(paths: &Paths, rpu_ddraw_text: &str) -> Result<(), S
 /// which of them are companion files it doesn't already know about (see
 /// `docs/adr/0007-rpu-companion-attribution-manifest.md`). Split out from `install_rpu` so
 /// it's testable against a synthetic archive with no network access needed.
-fn extract_rpu_release(archive_bytes: &[u8], paths: &Paths) -> Result<(Option<String>, Vec<String>), String> {
-    let mut zip = zip::ZipArchive::new(io::Cursor::new(archive_bytes)).map_err(|e| e.to_string())?;
+fn extract_rpu_release(
+    archive: impl Read + io::Seek,
+    paths: &Paths,
+    root: &Path,
+) -> Result<(Option<String>, Vec<String>), String> {
+    let mut zip = zip::ZipArchive::new(archive).map_err(|e| e.to_string())?;
+    // Check every entry's name before writing anything, so a hostile one rejects the archive
+    // up front instead of after half of it has been extracted.
+    let mut names = Vec::with_capacity(zip.len());
+    for i in 0..zip.len() {
+        names.push(safe_entry_parts(zip.by_index(i).map_err(|e| e.to_string())?.name())?);
+    }
     let mut copied = 0;
     let mut rpu_ddraw_text = None;
     let mut mods_files = Vec::new();
 
-    for i in 0..zip.len() {
+    for (i, parts) in names.into_iter().enumerate() {
         let mut file = zip.by_index(i).map_err(|e| e.to_string())?;
-        if file.is_dir() {
-            continue;
-        }
-        let parts: Vec<String> =
-            file.name().replace('\\', "/").split('/').filter(|p| !p.is_empty()).map(str::to_string).collect();
-        if parts.is_empty() {
+        if file.is_dir() || parts.is_empty() {
             continue;
         }
         if parts.len() == 1 && parts[0] == "ddraw.ini" {
@@ -198,7 +206,7 @@ fn extract_rpu_release(archive_bytes: &[u8], paths: &Paths) -> Result<(Option<St
             rpu_ddraw_text = Some(decode_latin1(&buf));
             continue;
         }
-        let Some(dest) = wanted_dest(paths, &parts) else { continue };
+        let Some(dest) = wanted_dest(paths, root, &parts) else { continue };
         if parts.len() == 2 && parts[0] == "mods" {
             mods_files.push(parts[1].clone());
         }
@@ -220,14 +228,18 @@ fn decode_latin1(bytes: &[u8]) -> String {
 }
 
 /// Download RPU's current release and extract its content (including the mods it officially
-/// bundles), then merge its recommended ddraw.ini settings into the existing one. Never
-/// touches `mods_order.txt` beyond enabling rpu.dat itself.
+/// bundles) into a staging folder, move it into the game folder only once that has fully
+/// worked (see `staging`), then merge its recommended ddraw.ini settings into the existing
+/// one. Never touches `mods_order.txt` beyond enabling rpu.dat itself.
 pub fn install_rpu(paths: &Paths, on_stage: &dyn Fn(&str)) -> Result<(), String> {
     let (url, _filename, version) = resolve_rpu_download()?;
-    let bytes = super::http::get_bytes(&url, super::http::DOWNLOAD_STALL_TIMEOUT)?;
+    let archive = staging::download(paths, &url, "rpu")?;
     on_stage("Installing\u{2026}");
 
-    let (rpu_ddraw_text, mods_files) = extract_rpu_release(&bytes, paths)?;
+    let staged = staging::new_staging_dir(paths, "rpu")?;
+    let (rpu_ddraw_text, mods_files) = extract_rpu_release(archive.open()?, paths, staged.path())?;
+    drop(archive);
+    staging::commit(paths, staged.path(), &paths.game_dir())?;
     enable_mod_file(paths, "rpu.dat").map_err(|e| e.to_string())?;
     if let Some(text) = rpu_ddraw_text {
         apply_rpu_ddraw_settings(paths, &text)?;
@@ -281,9 +293,12 @@ mod tests {
     fn wanted_dest_keeps_appearance_and_data_sound() {
         let tmp = tempfile::tempdir().unwrap();
         let paths = Paths::new(tmp.path().to_path_buf());
-        assert_eq!(wanted_dest(&paths, &parts("appearance/hero.frm")), Some(tmp.path().join("appearance/hero.frm")));
         assert_eq!(
-            wanted_dest(&paths, &parts("data/sound/music/map.acm")),
+            wanted_dest(&paths, tmp.path(), &parts("appearance/hero.frm")),
+            Some(tmp.path().join("appearance/hero.frm"))
+        );
+        assert_eq!(
+            wanted_dest(&paths, tmp.path(), &parts("data/sound/music/map.acm")),
             Some(tmp.path().join("data/sound/music/map.acm"))
         );
     }
@@ -292,26 +307,26 @@ mod tests {
     fn wanted_dest_skips_other_data_subfolders() {
         let tmp = tempfile::tempdir().unwrap();
         let paths = Paths::new(tmp.path().to_path_buf());
-        assert_eq!(wanted_dest(&paths, &parts("data/art/hero.frm")), None);
-        assert_eq!(wanted_dest(&paths, &parts("data")), None);
+        assert_eq!(wanted_dest(&paths, tmp.path(), &parts("data/art/hero.frm")), None);
+        assert_eq!(wanted_dest(&paths, tmp.path(), &parts("data")), None);
     }
 
     #[test]
     fn wanted_dest_keeps_mods_files_except_mods_order_txt() {
         let tmp = tempfile::tempdir().unwrap();
         let paths = Paths::new(tmp.path().to_path_buf());
-        assert_eq!(wanted_dest(&paths, &parts("mods/rpu.dat")), Some(tmp.path().join("mods/rpu.dat")));
-        assert_eq!(wanted_dest(&paths, &parts("mods/MODS_ORDER.TXT")), None);
+        assert_eq!(wanted_dest(&paths, tmp.path(), &parts("mods/rpu.dat")), Some(tmp.path().join("mods/rpu.dat")));
+        assert_eq!(wanted_dest(&paths, tmp.path(), &parts("mods/MODS_ORDER.TXT")), None);
         // Nested under mods/ (len > 2) isn't a flat drop-in file - skipped.
-        assert_eq!(wanted_dest(&paths, &parts("mods/sub/x.dat")), None);
+        assert_eq!(wanted_dest(&paths, tmp.path(), &parts("mods/sub/x.dat")), None);
     }
 
     #[test]
     fn wanted_dest_skips_classic_engine_files() {
         let tmp = tempfile::tempdir().unwrap();
         let paths = Paths::new(tmp.path().to_path_buf());
-        assert_eq!(wanted_dest(&paths, &parts("fallout2.exe")), None);
-        assert_eq!(wanted_dest(&paths, &parts("ddraw.dll")), None);
+        assert_eq!(wanted_dest(&paths, tmp.path(), &parts("fallout2.exe")), None);
+        assert_eq!(wanted_dest(&paths, tmp.path(), &parts("ddraw.dll")), None);
     }
 
     #[test]
@@ -415,7 +430,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let paths = Paths::new(tmp.path().to_path_buf());
 
-        let (ddraw_text, mods_files) = extract_rpu_release(&zip, &paths).unwrap();
+        let (ddraw_text, mods_files) = extract_rpu_release(io::Cursor::new(&zip), &paths, tmp.path()).unwrap();
         assert_eq!(ddraw_text.unwrap(), "[Debugging]\nBoostScriptDialogLimit=10000\n");
         assert_eq!(std::fs::read(tmp.path().join("appearance").join("hero.frm")).unwrap(), b"sprite");
         assert_eq!(
@@ -437,11 +452,25 @@ mod tests {
     }
 
     #[test]
+    fn extract_rpu_release_rejects_a_path_escaping_the_install_folder_and_writes_nothing() {
+        let zip = build_zip(&[("mods/rpu.dat", b"rpu content"), ("appearance/../../escaped.txt", b"evil")]);
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("stage");
+        std::fs::create_dir_all(&root).unwrap();
+        let paths = Paths::new(tmp.path().to_path_buf());
+
+        let err = extract_rpu_release(io::Cursor::new(&zip), &paths, &root).unwrap_err();
+        assert!(err.contains("outside the install folder"));
+        assert!(!tmp.path().join("escaped.txt").exists());
+        assert!(!root.join("mods").exists());
+    }
+
+    #[test]
     fn extract_rpu_release_errors_when_nothing_recognized_is_found() {
         let zip = build_zip(&[("fallout2.exe", b"x"), ("ddraw.dll", b"x")]);
         let tmp = tempfile::tempdir().unwrap();
         let paths = Paths::new(tmp.path().to_path_buf());
-        assert!(extract_rpu_release(&zip, &paths).is_err());
+        assert!(extract_rpu_release(io::Cursor::new(&zip), &paths, tmp.path()).is_err());
     }
 
     #[test]
@@ -453,7 +482,7 @@ mod tests {
         let zip = build_zip(&[("ddraw.ini", b"[Debugging]\nBoostScriptDialogLimit=10000\n")]);
         let tmp = tempfile::tempdir().unwrap();
         let paths = Paths::new(tmp.path().to_path_buf());
-        let err = extract_rpu_release(&zip, &paths).unwrap_err();
+        let err = extract_rpu_release(io::Cursor::new(&zip), &paths, tmp.path()).unwrap_err();
         assert!(err.contains("no recognized files found"));
     }
 

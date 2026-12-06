@@ -35,6 +35,8 @@ real labeled controls instead of raw config text, manage your mods and saves, an
   launcher remembers the last one you played. (Olympus 2207 isn't supported yet; see
   [docs/adr/0002-olympus-not-supported.md](docs/adr/0002-olympus-not-supported.md).) Once
   installed, each campaign (and CE itself) gets a "Check for updates" button on the Campaigns page.
+  Installs and updates are all or nothing: a failed or interrupted download never leaves a
+  half-installed campaign behind, and updating keeps your saves and settings.
 - Tells you when it's out of date, too. The status bar swaps its build readout for a clickable
   "UPDATE AVAILABLE" the moment a newer launcher release exists - it opens the releases page, never
   downloads or replaces itself automatically (see
