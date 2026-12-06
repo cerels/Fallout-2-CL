@@ -124,6 +124,8 @@ export component AppWindow inherits Window {
     in property <string> version;
     in property <string> update;
     in property <bool> saved-flash;
+    // A controller is plugged in: show its button legend under the nav.
+    in property <bool> pad-connected;
 
     // Settings page (when `current` starts with "settings:"), and the settings shown on the
     // RPU and Launcher pages.
@@ -399,6 +401,12 @@ export component AppWindow inherits Window {
                                         }
                                     }
                                 }
+                            }
+                            if root.pad-connected: Mono {
+                                text: "[A] select  [B] back\n[LB/RB] pages  [START] play";
+                                color: Theme.faint;
+                                font-size: 11px;
+                                accessible-description: "Controller buttons";
                             }
                             HorizontalLayout {
                                 padding-top: 8px;

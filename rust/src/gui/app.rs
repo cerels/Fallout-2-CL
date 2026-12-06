@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use super::gamepad::PadInput;
 use slint::{ComponentHandle, Image, ModelRc, SharedString, Timer, TimerMode, Weak};
 
 use crate::backend::campaigns::{CAMPAIGNS, Campaign, activate, active_campaign, by_id, save_last_campaign_id};
@@ -234,6 +235,21 @@ pub fn run(paths: SharedPaths, launch_result: LaunchSlot) -> Result<(), slint::P
         }
     });
 
+    // The pad is read on the UI thread, so its presses go through the same key handling as
+    // the keyboard's.
+    let pad_timer = Timer::default();
+    let mut pad = super::gamepad::Gamepad::new();
+    let padding = app.clone();
+    let weak = window.as_weak();
+    pad_timer.start(TimerMode::Repeated, Duration::from_millis(30), move || {
+        for input in pad.poll() {
+            pad_input(&padding, &weak, input);
+        }
+        if let Some(window) = weak.upgrade() {
+            window.set_pad_connected(pad.connected());
+        }
+    });
+
     window.run()
 }
 
@@ -248,6 +264,42 @@ pub(crate) fn with_app(app: &Rc<RefCell<App>>, f: impl FnOnce(&mut App) + 'stati
     }
     let app = app.clone();
     Timer::single_shot(Duration::ZERO, move || with_app(&app, f));
+}
+
+/// Act on one gamepad press: directions and A/B become the keys the window already handles,
+/// the bumpers flip pages and Start launches.
+fn pad_input(app: &Rc<RefCell<App>>, weak: &Weak<AppWindow>, input: PadInput) {
+    use slint::platform::Key;
+    let key = match input {
+        PadInput::Up => Key::UpArrow,
+        PadInput::Down => Key::DownArrow,
+        PadInput::Left => Key::LeftArrow,
+        PadInput::Right => Key::RightArrow,
+        PadInput::Accept => Key::Return,
+        PadInput::Back => Key::Escape,
+        PadInput::Launch => {
+            with_app(app, App::on_play_or_install_clicked);
+            return;
+        }
+        PadInput::PreviousPage => {
+            with_app(app, |app| app.cycle_page(false));
+            return;
+        }
+        PadInput::NextPage => {
+            with_app(app, |app| app.cycle_page(true));
+            return;
+        }
+    };
+    if let Some(window) = weak.upgrade() {
+        press_key(&window, key);
+    }
+}
+
+/// Send a key press and release to the window, as if typed.
+fn press_key(window: &AppWindow, key: slint::platform::Key) {
+    let text = SharedString::from(key);
+    window.window().dispatch_event(slint::platform::WindowEvent::KeyPressed { text: text.clone() });
+    window.window().dispatch_event(slint::platform::WindowEvent::KeyReleased { text });
 }
 
 fn wire(app: &Rc<RefCell<App>>, window: &AppWindow) {
@@ -277,9 +329,7 @@ fn wire(app: &Rc<RefCell<App>>, window: &AppWindow) {
     window.on_move_focus(move |forward| {
         let Some(window) = weak.upgrade() else { return };
         let key = if forward { slint::platform::Key::Tab } else { slint::platform::Key::Backtab };
-        let text = SharedString::from(key);
-        window.window().dispatch_event(slint::platform::WindowEvent::KeyPressed { text: text.clone() });
-        window.window().dispatch_event(slint::platform::WindowEvent::KeyReleased { text });
+        press_key(&window, key);
     });
 }
 
@@ -504,6 +554,16 @@ impl App {
             self.current = i;
             self.capturing_key = None;
         }
+    }
+
+    /// Move to the next or previous sidebar page, wrapping around at the ends.
+    fn cycle_page(&mut self, forward: bool) {
+        let count = self.nav.len();
+        if count == 0 {
+            return;
+        }
+        self.current = if forward { (self.current + 1) % count } else { (self.current + count - 1) % count };
+        self.capturing_key = None;
     }
 
     pub(crate) fn go_to_campaigns(&mut self) {

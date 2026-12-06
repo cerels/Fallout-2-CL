@@ -9,6 +9,7 @@ pub(crate) use f2launcher_ui::*;
 
 pub(crate) mod app;
 pub(crate) mod errors;
+mod gamepad;
 mod images;
 pub(crate) mod jobs;
 mod keys;
