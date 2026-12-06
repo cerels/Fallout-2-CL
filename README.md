@@ -75,7 +75,10 @@ Fallout 2/
 └── f2launcher          ← just this one file (chmod +x on Linux/macOS)
 ```
 
-That's it. No install step, nothing to unzip.
+That's it. No install step, nothing to unzip. If `fallout2-ce` isn't there yet, press **Play** and
+the launcher downloads and installs it for you. On macOS that means mounting fallout2-ce's `.dmg`
+and copying `Fallout II Community Edition.app` into the game folder, so there's nothing to drag
+across by hand.
 
 **Steam:** open the game's Properties → General → Launch Options and set it to
 
@@ -92,10 +95,6 @@ you shouldn't need to type it by hand.
 > may end up running both the launcher and the game in sequence instead of replacing one with the
 > other. If you can confirm how this behaves (or how to fix it) on a real Windows+Steam setup,
 > please open an issue.
-
-On macOS, install `fallout2-ce` itself first from
-[its own releases](https://github.com/fallout2-ce/fallout2-ce/releases) (it ships as a `.dmg`
-there, which this launcher doesn't automate), but everything else works the same afterward.
 
 ## A quick tour
 
