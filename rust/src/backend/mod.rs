@@ -5,6 +5,7 @@
 //! only the implementation idioms change to fit Rust.
 
 pub mod archive;
+pub mod campaign_files;
 pub mod campaigns;
 pub mod ce_install;
 pub mod dat;
