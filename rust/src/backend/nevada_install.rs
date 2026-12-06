@@ -17,8 +17,10 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use super::archive::safe_entry_parts;
 use super::campaigns::{Campaign, by_id};
 use super::paths::Paths;
+use super::staging;
 
 const NEVADA_REPO: &str = "HogLord69/fallout-english-localization";
 const CAMPAIGN_ID: &str = "nevada";
@@ -89,17 +91,19 @@ pub fn check_for_update(paths: &Paths) -> Option<String> {
 /// Validate the release's single top-level folder, then copy everything under it (minus
 /// `SKIP_NAMES` matches) into `root`. Split out from `install_nevada` so it's testable
 /// against a synthetic archive with no network access needed.
-fn extract_nevada_release(archive_bytes: &[u8], paths: &Paths, root: &Path) -> Result<(), String> {
-    let mut zip = zip::ZipArchive::new(io::Cursor::new(archive_bytes)).map_err(|e| e.to_string())?;
+fn extract_nevada_release(archive: impl io::Read + io::Seek, paths: &Paths, root: &Path) -> Result<(), String> {
+    let mut zip = zip::ZipArchive::new(archive).map_err(|e| e.to_string())?;
 
+    // Check every entry's name before writing anything, so a hostile one rejects the archive
+    // up front instead of after half of it has been extracted.
+    let mut names = Vec::with_capacity(zip.len());
     let mut top_level = std::collections::HashSet::new();
     for i in 0..zip.len() {
-        let name = zip.by_index(i).map_err(|e| e.to_string())?.name().to_string();
-        if let Some(first) = name.split('/').next()
-            && !first.is_empty()
-        {
-            top_level.insert(first.to_string());
+        let parts = safe_entry_parts(zip.by_index(i).map_err(|e| e.to_string())?.name())?;
+        if let Some(first) = parts.first() {
+            top_level.insert(first.clone());
         }
+        names.push(parts);
     }
     if top_level.len() != 1 {
         let mut found: Vec<&String> = top_level.iter().collect();
@@ -109,16 +113,16 @@ fn extract_nevada_release(archive_bytes: &[u8], paths: &Paths, root: &Path) -> R
              update nevada_install.rs's assumptions."
         ));
     }
-    let prefix = format!("{}/", top_level.iter().next().unwrap());
+    let top = top_level.into_iter().next().unwrap();
 
     let mut copied = 0;
-    for i in 0..zip.len() {
+    for (i, entry_parts) in names.iter().enumerate() {
         let mut file = zip.by_index(i).map_err(|e| e.to_string())?;
-        if file.is_dir() || !file.name().starts_with(&prefix) {
+        if file.is_dir() || entry_parts.len() < 2 || entry_parts[0] != top {
             continue;
         }
-        let rel = file.name()[prefix.len()..].to_string();
-        let basename = rel.rsplit('/').next().unwrap_or(&rel).to_lowercase();
+        let rel = entry_parts[1..].join("/");
+        let basename = entry_parts[entry_parts.len() - 1].to_lowercase();
         if SKIP_NAMES.contains(&basename.as_str()) {
             continue;
         }
@@ -136,28 +140,33 @@ fn extract_nevada_release(archive_bytes: &[u8], paths: &Paths, root: &Path) -> R
     Ok(())
 }
 
-/// Download Nevada's release and extract it into its own campaign root (skipping the
-/// classic Windows-only engine bits), rename its config.cfg to fallout2.cfg, then fetch a
-/// native fallout2-ce engine binary the same way as every other campaign.
+/// Download Nevada's release and extract it into a staging folder (skipping the classic
+/// Windows-only engine bits), rename its config.cfg to fallout2.cfg, fetch a native
+/// fallout2-ce engine binary into that same folder the same way as every other campaign, and
+/// only then move it all into Nevada's campaign root - see `staging`. A failure at any step
+/// leaves the existing install untouched.
 pub fn install_nevada(paths: &Paths, on_stage: &dyn Fn(&str)) -> Result<(), String> {
     let root = nevada_root(paths);
     let (url, _filename, version) = resolve_nevada_download()?;
-    let bytes = super::http::get_bytes(&url, super::http::DOWNLOAD_STALL_TIMEOUT)?;
+    let archive = staging::download(paths, &url, CAMPAIGN_ID)?;
     on_stage("Installing\u{2026}");
 
-    extract_nevada_release(&bytes, paths, &root)?;
+    let staged = staging::new_staging_dir(paths, CAMPAIGN_ID)?;
+    extract_nevada_release(archive.open()?, paths, staged.path())?;
+    drop(archive); // free the disk space before the engine download
 
-    let config = paths.ci_path("config.cfg", Some(&root));
+    let config = paths.ci_path("config.cfg", Some(staged.path()));
     if config.is_file() {
-        std::fs::rename(&config, root.join("fallout2.cfg")).map_err(|e| e.to_string())?;
+        std::fs::rename(&config, staged.path().join("fallout2.cfg")).map_err(|e| e.to_string())?;
     }
 
     if cfg!(any(target_os = "linux", target_os = "windows")) {
-        let _guard = paths.override_campaign_root(root.clone());
+        let _guard = paths.override_campaign_root(staged.path().to_path_buf());
         super::ce_install::install_ce(paths, on_stage)?;
     }
     // macOS: not automated yet, same as CE's own install.
 
+    staging::commit(paths, staged.path(), &root)?;
     let mut state = BTreeMap::new();
     state.insert("version".to_string(), version);
     save_nevada_state(paths, &state).map_err(|e| e.to_string())
@@ -223,7 +232,7 @@ mod tests {
         let root = nevada_root(&paths);
         std::fs::create_dir_all(&root).unwrap();
 
-        extract_nevada_release(&zip, &paths, &root).unwrap();
+        extract_nevada_release(io::Cursor::new(&zip), &paths, &root).unwrap();
 
         assert_eq!(std::fs::read(root.join("data").join("master.dat")).unwrap(), b"master");
         assert!(root.join("config.cfg").is_file());
@@ -239,7 +248,7 @@ mod tests {
         let paths = Paths::new(tmp.path().to_path_buf());
         let root = nevada_root(&paths);
         std::fs::create_dir_all(&root).unwrap();
-        assert!(extract_nevada_release(&zip, &paths, &root).is_err());
+        assert!(extract_nevada_release(io::Cursor::new(&zip), &paths, &root).is_err());
     }
 
     #[test]
@@ -256,7 +265,7 @@ mod tests {
         let root = nevada_root(&paths);
         std::fs::create_dir_all(&root).unwrap();
 
-        extract_nevada_release(&zip, &paths, &root).unwrap();
+        extract_nevada_release(io::Cursor::new(&zip), &paths, &root).unwrap();
 
         assert!(!root.join("some").join("nested").join("folder").join("ddraw.dll").exists());
     }
@@ -268,8 +277,25 @@ mod tests {
         let paths = Paths::new(tmp.path().to_path_buf());
         let root = nevada_root(&paths);
         std::fs::create_dir_all(&root).unwrap();
-        let err = extract_nevada_release(&zip, &paths, &root).unwrap_err();
+        let err = extract_nevada_release(io::Cursor::new(&zip), &paths, &root).unwrap_err();
         assert!(err.contains("no recognized files found"));
+    }
+
+    #[test]
+    fn extract_nevada_release_rejects_a_path_escaping_the_install_folder_and_writes_nothing() {
+        let zip = build_zip(&[
+            ("Fallout Nevada/data/master.dat", b"master"),
+            ("Fallout Nevada\\..\\..\\escaped.txt", b"evil"),
+        ]);
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = Paths::new(tmp.path().to_path_buf());
+        let root = nevada_root(&paths).join("inner");
+        std::fs::create_dir_all(&root).unwrap();
+
+        let err = extract_nevada_release(io::Cursor::new(&zip), &paths, &root).unwrap_err();
+        assert!(err.contains("outside the install folder"));
+        assert!(!tmp.path().join("escaped.txt").exists());
+        assert!(!root.join("data").exists());
     }
 
     #[test]
