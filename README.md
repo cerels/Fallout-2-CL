@@ -154,10 +154,10 @@ crashes, a `launcher-crash.log` appears there too.
 Cover art on each campaign's card is that campaign's own official promotional artwork, not
 something this project drew.
 
-Regular mods with one-click install from the Mods page today: NPC Armor, Party Orders, FO2Tweaks,
-and the High Resolution Patch. Several more (Unofficial Patch, sfall's mod settings) get a full
-settings page the moment you install them yourself, even without one-click install yet. Any other
-mod still gets a usable settings tab generated from its `.ini` file automatically.
+Regular mods with one-click install from the Mods page today: Unofficial Patch, NPC Armor, Party
+Orders, FO2Tweaks, the High Resolution Patch and, for Et Tu, High Quality Music. sfall's mod
+settings also get a full settings page the moment you install them yourself. Any other mod still
+gets a usable settings tab generated from its `.ini` file automatically.
 
 ## For mod authors and contributors
 
