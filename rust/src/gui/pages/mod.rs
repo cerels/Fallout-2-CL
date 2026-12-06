@@ -1,7 +1,5 @@
-//! One module per nav page. Each owns whatever per-page state egui can't derive fresh every
-//! frame from the backend alone (selected save slot, pending background jobs, ...);
-//! everything else is just read straight out of `backend`/`gui::store` each frame, immediate-
-//! mode style.
+//! One module per page. Each has a `refresh` that fills the page's Slint global from `App`
+//! and a `wire` that connects the page's callbacks.
 
 pub mod campaigns;
 pub mod launcher_info;

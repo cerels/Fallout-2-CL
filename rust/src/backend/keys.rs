@@ -1,5 +1,5 @@
-//! DIK (`DirectInput` scan code) keyboard tables: party orders / sfall use these, not egui
-//! key codes, so captured key presses need translating (see `gui::keys_egui`).
+//! DIK (`DirectInput` scan code) keyboard tables: party orders / sfall use these, not the
+//! GUI toolkit's key codes, so captured key presses need translating (see `gui::keys`).
 
 use std::collections::HashMap;
 use std::sync::OnceLock;

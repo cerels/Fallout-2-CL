@@ -1,0 +1,136 @@
+// The Launcher page: the launcher's own settings, shortcuts to files and folders, details
+// about this install, the bug-report log, Steam launch options, and the Slint attribution.
+
+import { Theme } from "theme.slint";
+import { Body, Muted, Small, Mono, Button, TextField, Panel, PageHeader } from "widgets.slint";
+import { SettingItem, SettingsList } from "settings.slint";
+import { AboutSlint } from "std-widgets.slint";
+
+export struct FolderLink {
+    label: string,
+    enabled: bool,
+}
+
+export struct InfoLine {
+    label: string,
+    value: string,
+}
+
+// Filled and handled by `gui::pages::launcher_info`.
+export global LauncherApi {
+    in property <[FolderLink]> links;
+    in property <[InfoLine]> about;
+    in property <bool> has-crash-log;
+    in property <string> log-hint;
+    in property <string> steam-option;
+    in property <bool> steam-verified;
+    callback open-link(int);
+    callback save-log();
+    callback copy-log();
+    callback open-crash-log();
+    callback copy(string);
+}
+
+export component LauncherPage inherits VerticalLayout {
+    in property <[SettingItem]> settings;
+    spacing: 18px;
+
+    PageHeader {
+        title: "Launcher";
+    }
+    SettingsList {
+        items: root.settings;
+    }
+    Panel {
+        title: "FILES & FOLDERS";
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            for link[i] in LauncherApi.links: Button {
+                text: link.label;
+                enabled: link.enabled;
+                clicked => { LauncherApi.open-link(i); }
+            }
+        }
+    }
+    Panel {
+        title: "ABOUT THIS INSTALL";
+        VerticalLayout {
+            spacing: 6px;
+            for line in LauncherApi.about: HorizontalLayout {
+                spacing: 12px;
+                Mono {
+                    width: 130px;
+                    text: line.label;
+                    color: Theme.muted;
+                    font-size: 13px;
+                }
+                Body {
+                    text: line.value;
+                }
+            }
+        }
+        Small {
+            text: "Before every save, the launcher copies the previous config files to backup/launcher/.";
+        }
+    }
+    Panel {
+        title: "BUG REPORTS";
+        Muted {
+            text: "Reporting a problem? Save the launcher's log and attach it to your report. It lists what the launcher did this session (downloads, installs, errors, how the game was started) and your folder paths, but nothing else about your PC.";
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            Button {
+                text: "Save log…";
+                clicked => { LauncherApi.save-log(); }
+            }
+            Button {
+                text: "Copy log";
+                accessible-description: "Copy the log to the clipboard, to paste into a report";
+                clicked => { LauncherApi.copy-log(); }
+            }
+            if LauncherApi.has-crash-log: Button {
+                text: "Open crash log";
+                clicked => { LauncherApi.open-crash-log(); }
+            }
+        }
+        Small {
+            text: LauncherApi.log-hint;
+        }
+    }
+    Panel {
+        title: "STEAM LAUNCH OPTIONS";
+        Muted {
+            text: "Paste this into the game's Properties → General → Launch Options in Steam, so pressing Play there opens this launcher.";
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            TextField {
+                value: LauncherApi.steam-option;
+                read-only: true;
+                mono: true;
+                label: "Steam launch option";
+            }
+            Button {
+                text: "Copy";
+                horizontal-stretch: 0;
+                clicked => { LauncherApi.copy(LauncherApi.steam-option); }
+            }
+        }
+        if !LauncherApi.steam-verified: Small {
+            text: "Unverified on Windows: Steam may run this and then start the game anyway. Please check and adjust if needed.";
+            color: Theme.warning;
+        }
+    }
+    Panel {
+        title: "BUILT WITH";
+        HorizontalLayout {
+            alignment: start;
+            AboutSlint {
+                height: 120px;
+            }
+        }
+    }
+}

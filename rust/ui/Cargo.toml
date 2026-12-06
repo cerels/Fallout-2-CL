@@ -1,0 +1,15 @@
+# The launcher's Slint UI, compiled from the .slint files in this folder. It's its own crate
+# because Slint's generated code needs `unsafe` internally, and the launcher crate forbids it
+# (see docs/adr/0017-slint-replaces-egui.md).
+[package]
+name = "f2launcher-ui"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-femtovg", "renderer-software", "accessibility"] }
+
+[build-dependencies]
+slint-build = "1.19"

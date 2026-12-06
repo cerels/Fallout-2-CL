@@ -1,0 +1,283 @@
+// Schema-driven settings (docs/writing-mod-schemas.md). Rust flattens a page's groups into
+// one list of rows (`gui::pages::settings::items`): a "group" row opens a section, setting
+// rows follow, an "end" row closes it. One `for` over that list draws any page, so a new
+// schema file needs no UI code (ADR 0017).
+
+import { Theme } from "theme.slint";
+import { Body, Small, Mono, Toggle, Choice, Slider, NumberBox, TextField, KeyCapture, Button } from "widgets.slint";
+
+export struct SettingItem {
+    // "group", "end", "bool", "choice", "resolution", "key", "volume", "int", "float", "text"
+    kind: string,
+    id: string,
+    label: string,
+    help: string,
+    note: string,
+    shared: bool,
+    enabled: bool,
+    can-reset: bool,
+    first: bool,
+    value: string,
+    display: string,
+    options: [string],
+    option-index: int,
+    number: float,
+    minimum: float,
+    maximum: float,
+    step: float,
+    slider: bool,
+    suffix: string,
+    res-w: string,
+    res-h: string,
+    capturing: bool,
+    error: string,
+}
+
+// Implemented in Rust (`gui::pages::settings`). Every handler writes through the Store and
+// the launcher saves at once.
+export global SettingsApi {
+    callback set-value(string, string);
+    callback pick(string, int);
+    callback step(string, int);
+    callback reset(string);
+    callback start-capture(string);
+    callback captured(string, string, bool, bool, bool);
+    callback cancel-capture();
+    callback set-resolution(string, string, string);
+}
+
+component SettingControl inherits HorizontalLayout {
+    in property <SettingItem> item;
+    alignment: end;
+    spacing: 8px;
+
+    if item.can-reset: Button {
+        text: "↺";
+        kind: "quiet";
+        compact: true;
+        width: 28px;
+        enabled: item.enabled;
+        accessible-label: "Reset " + item.label + " to default";
+        clicked => { SettingsApi.reset(item.id); }
+    }
+    if item.kind == "bool": VerticalLayout {
+        alignment: center;
+        Toggle {
+            checked: item.value == "1";
+            enabled: item.enabled;
+            label: item.label;
+            toggled(on) => { SettingsApi.set-value(item.id, on ? "1" : "0"); }
+        }
+    }
+    if item.kind == "choice": Choice {
+        options: item.options;
+        index: item.option-index;
+        placeholder: "Custom (" + item.value + ")";
+        enabled: item.enabled;
+        label: item.label;
+        picked(i) => { SettingsApi.pick(item.id, i); }
+    }
+    if item.kind == "resolution": HorizontalLayout {
+        spacing: 6px;
+        TextField {
+            width: 70px;
+            value: item.res-w;
+            mono: true;
+            enabled: item.enabled;
+            label: item.label + " width";
+            accepted(w) => { SettingsApi.set-resolution(item.id, w, item.res-h); }
+            focus-lost(w) => { if (w != item.res-w) { SettingsApi.set-resolution(item.id, w, item.res-h); } }
+        }
+        Mono {
+            text: "×";
+            color: Theme.muted;
+            vertical-alignment: center;
+        }
+        TextField {
+            width: 70px;
+            value: item.res-h;
+            mono: true;
+            enabled: item.enabled;
+            label: item.label + " height";
+            accepted(h) => { SettingsApi.set-resolution(item.id, item.res-w, h); }
+            focus-lost(h) => { if (h != item.res-h) { SettingsApi.set-resolution(item.id, item.res-w, h); } }
+        }
+        Choice {
+            width: 160px;
+            options: item.options;
+            index: item.option-index;
+            placeholder: "Custom";
+            enabled: item.enabled;
+            label: item.label + " preset";
+            picked(i) => { SettingsApi.pick(item.id, i); }
+        }
+    }
+    if item.kind == "key": KeyCapture {
+        display: item.display;
+        capturing: item.capturing;
+        enabled: item.enabled;
+        label: item.label;
+        start => { SettingsApi.start-capture(item.id); }
+        captured(text, ctrl, alt, shift) => { SettingsApi.captured(item.id, text, ctrl, alt, shift); }
+        cancel => { SettingsApi.cancel-capture(); }
+    }
+    if item.kind == "volume" || ((item.kind == "int" || item.kind == "float") && item.slider): Slider {
+        value: item.number;
+        minimum: item.minimum;
+        maximum: item.maximum;
+        step: item.step;
+        display: item.display;
+        enabled: item.enabled;
+        label: item.label;
+        committed(v) => { SettingsApi.set-value(item.id, v); }
+    }
+    if (item.kind == "int" || item.kind == "float") && !item.slider: NumberBox {
+        value: item.value;
+        suffix: item.suffix;
+        enabled: item.enabled;
+        label: item.label;
+        stepped(dir) => { SettingsApi.step(item.id, dir); }
+        committed(text) => { SettingsApi.set-value(item.id, text); }
+    }
+    if item.kind == "text": TextField {
+        width: 230px;
+        value: item.value;
+        enabled: item.enabled;
+        label: item.label;
+        accepted(text) => { SettingsApi.set-value(item.id, text); }
+        focus-lost(text) => { if (text != item.value) { SettingsApi.set-value(item.id, text); } }
+    }
+}
+
+component SettingRow inherits Rectangle {
+    in property <SettingItem> item;
+    background: Theme.panel;
+
+    // The panel's side borders, drawn per row since the panel is split across rows.
+    Rectangle { x: 0; width: 1px; background: Theme.line; }
+    Rectangle { x: parent.width - 1px; width: 1px; background: Theme.line; }
+    if !item.first: Rectangle {
+        x: 18px;
+        y: 0;
+        width: parent.width - 36px;
+        height: 1px;
+        background: Theme.line;
+    }
+
+    HorizontalLayout {
+        padding-left: 18px;
+        padding-right: 18px;
+        padding-top: 12px;
+        padding-bottom: 12px;
+        spacing: 24px;
+        VerticalLayout {
+            alignment: center;
+            spacing: 3px;
+            opacity: item.enabled ? 1 : 0.5;
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                Text {
+                    text: item.label;
+                    font-family: Theme.sans;
+                    font-size: Theme.body;
+                    font-weight: 700;
+                    color: Theme.strong;
+                    wrap: word-wrap;
+                    vertical-alignment: center;
+                }
+                if item.shared: Mono {
+                    text: "[shared]";
+                    font-size: 11px;
+                    color: Theme.accent;
+                    vertical-alignment: center;
+                }
+            }
+            if item.help != "": Small { text: item.help; }
+            if item.note != "": Small {
+                text: item.note;
+                color: Theme.warning;
+            }
+            if item.error != "": Small {
+                text: item.error;
+                color: Theme.danger;
+            }
+        }
+        SettingControl {
+            item: root.item;
+            horizontal-stretch: 0;
+        }
+    }
+}
+
+export component SettingsList inherits VerticalLayout {
+    in property <[SettingItem]> items;
+    spacing: 0px;
+
+    for item in root.items: VerticalLayout {
+        if item.kind == "group": Rectangle {
+            height: 44px;
+            background: Theme.panel;
+            border-width: 1px;
+            border-color: Theme.line;
+            border-radius: Theme.radius;
+            // Square off the bottom so the group's rows join on seamlessly.
+            Rectangle {
+                y: parent.height - 6px;
+                height: 6px;
+                x: 1px;
+                width: parent.width - 2px;
+                background: Theme.panel;
+            }
+            HorizontalLayout {
+                padding-left: 18px;
+                padding-right: 18px;
+                padding-top: 14px;
+                padding-bottom: 8px;
+                spacing: 10px;
+                Mono {
+                    text: item.label;
+                    color: Theme.accent;
+                    font-weight: 700;
+                    font-size: 13px;
+                    vertical-alignment: center;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        height: 1px;
+                        background: Theme.line;
+                    }
+                }
+            }
+        }
+        if item.kind == "intro": Rectangle {
+            Small {
+                text: item.help;
+                width: parent.width;
+            }
+            height: self.preferred-height + 14px;
+        }
+        if item.kind == "end": Rectangle {
+            height: 30px;
+            Rectangle {
+                height: 12px;
+                y: 0;
+                background: Theme.panel;
+                border-width: 1px;
+                border-color: Theme.line;
+                border-radius: Theme.radius;
+                Rectangle {
+                    y: 0;
+                    height: 6px;
+                    x: 1px;
+                    width: parent.width - 2px;
+                    background: Theme.panel;
+                }
+            }
+        }
+        if item.kind != "group" && item.kind != "end" && item.kind != "intro": SettingRow {
+            item: item;
+        }
+    }
+}

@@ -1,9 +1,9 @@
 //! Entry point: decide the active campaign and whether to show the launcher window (same
 //! rules as the Python build's `f2launcher.py main()` - `--ui`/`--no-ui`/`--campaign=<id>`,
 //! and the player's own "show this launcher" preference), then either start the game
-//! directly or run the egui app and start it afterward with whatever the player chose.
+//! directly or open the launcher window and start it afterward with whatever the player chose.
 //!
-//! The GUI itself lives in `gui/` - see `docs/adr/0004-rust-rewrite.md` for why egui, and
+//! The GUI itself lives in `gui/` - see `docs/adr/0017-slint-replaces-egui.md` for why Slint, and
 //! `gui/mod.rs` for how it's organized.
 
 // No console window behind the GUI on Windows (the Python build's PyInstaller spec used
@@ -26,12 +26,7 @@ use backend::paths::Paths;
 
 /// Pre-cropped, background-removed Vault Boy-on-a-nuke art, baked in as raw RGBA at build
 /// time (not a PNG) so the window icon doesn't need an image-decoding dependency.
-fn app_icon() -> egui::IconData {
-    const RGBA: &[u8] = include_bytes!("../assets/icon/vaultboy-nuke-256.rgba");
-    egui::IconData { rgba: RGBA.to_vec(), width: 256, height: 256 }
-}
-
-fn main() -> eframe::Result {
+fn main() -> Result<(), slint::PlatformError> {
     let paths = Paths::from_current_exe();
     let argv: Vec<String> = std::env::args().collect();
 
@@ -79,35 +74,14 @@ fn main() -> eframe::Result {
         return Ok(());
     }
 
-    let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1180.0, 820.0])
-            .with_min_inner_size([900.0, 600.0])
-            .with_title("Fallout 2 Launcher")
-            .with_icon(app_icon()),
-        ..Default::default()
-    };
-
     let launch_result = Rc::new(RefCell::new(None));
-    let launch_result_for_app = launch_result.clone();
-    let paths_for_app = paths.clone();
-    let initial_accent = gui::theme::parse_hex(campaign.accent);
-
-    eframe::run_native(
-        "Fallout 2 Launcher",
-        options,
-        Box::new(move |cc| {
-            gui::theme::install(&cc.egui_ctx, initial_accent);
-            egui_extras::install_image_loaders(&cc.egui_ctx);
-            Ok(Box::new(gui::App::new(paths_for_app, launch_result_for_app)))
-        }),
-    )
-    .inspect_err(|e| {
+    if let Err(e) = gui::run(paths.clone(), launch_result.clone()) {
         // No window means no "Save log" button, and on Windows no console either - leave the
         // crash file behind so there's still something to attach to a report.
         log::error(format_args!("couldn't open the launcher window: {e}"));
         log::write_crash_file(paths.launcher_dir());
-    })?;
+        return Err(e);
+    }
 
     if let Some(gui::LaunchRequest { mode, slot }) = launch_result.borrow_mut().take() {
         let _ = exec_game(&paths, &game_args(&paths, &mode, slot));

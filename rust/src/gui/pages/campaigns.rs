@@ -1,12 +1,13 @@
 //! The Campaigns page: install, switch between, and manage every campaign this launcher
-//! knows about (see `GLOSSARY.md`). The sidebar's campaign switcher covers picking an
-//! already-installed one; this page is where you install a new one or fix up something
-//! like Et Tu's Fallout 1 data, check an install for missing or damaged files, or remove a
-//! campaign again (see `backend::campaign_files`). Ported from `gui/campaigns_page.py`.
+//! knows about (see `GLOSSARY.md`). The sidebar's switcher covers picking an installed one;
+//! this page is where a campaign is installed, updated, checked for missing or damaged files
+//! (`backend::campaign_files`), removed again, and where Et Tu gets its Fallout 1 data.
 
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
-use eframe::egui;
+use slint::ComponentHandle;
 
 use crate::backend::campaign_files::{self, Problem, UninstallResult, VerifyReport};
 use crate::backend::campaigns::{CAMPAIGNS, Campaign, by_id, installed_campaigns};
@@ -15,24 +16,22 @@ use crate::backend::log;
 use crate::backend::paths::Paths;
 use crate::backend::steam_shortcuts::add_campaign_to_steam;
 use crate::backend::{ce_install, ettu_install, nevada_install, sonora_install};
-use crate::gui::app::{App, ConfirmAction, PendingConfirm};
+use crate::gui::app::{App, ConfirmAction, with_app};
+use crate::gui::images::color_from_hex;
 use crate::gui::jobs::JobOutcome;
-use crate::gui::theme;
-use crate::gui::widgets::card;
+use crate::gui::models::sync;
+use crate::gui::{AppWindow, CampaignCard, CampaignsApi};
 
+/// What each campaign is, in a player's words.
 fn description(id: &str) -> &'static str {
     match id {
-        "ce" => {
-            "Vanilla Fallout 2, on the Community Edition engine. RPU (Restoration Project) lives \
-             on its own tab inside this campaign's menu, not here."
-        }
+        "ce" => "The original Fallout 2, running on the Community Edition engine.",
         "ettu" => {
-            "Fallout 1, ported into the Fallout 2 engine. Installing fetches Fallout 2's own engine \
-             files automatically; it still needs a one-time extraction from a Fallout 1 copy you \
-             already own before it can start a game."
+            "Fallout 1, rebuilt inside the Fallout 2 engine. It needs a copy of Fallout 1 you own: after \
+             installing, the launcher extracts its data once."
         }
-        "sonora" => "A standalone total conversion set in a post-war Mexico/Sonora - no other game required.",
-        "nevada" => "A standalone total conversion (English translation) - no other game required.",
+        "sonora" => "A standalone total conversion set in post-war Sonora, Mexico. No other game needed.",
+        "nevada" => "A standalone total conversion set in Nevada (English translation). No other game needed.",
         _ => "",
     }
 }
@@ -60,179 +59,98 @@ fn check_for_update_fn(id: &'static str) -> fn(&Paths) -> Option<String> {
     }
 }
 
-pub fn show(app: &mut App, ui: &mut egui::Ui) {
-    ui.label(theme::bold("Campaigns").size(17.0).color(theme::STRONG_TEXT));
-    ui.label(
-        egui::RichText::new(
-            "Pick what you're playing. Switching reloads this launcher's settings, mods and saves \
-             for that campaign - each keeps its own.",
-        )
-        .color(theme::MUTED),
-    );
-    ui.add_space(10.0);
-
-    for campaign in CAMPAIGNS {
-        campaign_card(app, ui, campaign);
-        ui.add_space(12.0);
+pub fn refresh(app: &mut App, window: &AppWindow) {
+    let api = window.global::<CampaignsApi>();
+    if CAMPAIGNS.iter().any(|c| c.id == "ettu" && c.is_installed(&app.paths)) {
+        maybe_autodetect_fallout1(app);
     }
-}
-
-fn campaign_card(app: &mut App, ui: &mut egui::Ui, campaign: &'static Campaign) {
-    let is_installed = campaign.is_installed(&app.paths);
-    card(ui, &format!("{}  {}", campaign.badge, campaign.name), |ui| {
-        ui.horizontal(|ui| {
-            cover_thumbnail(ui, campaign);
-            ui.vertical(|ui| {
-                ui.label(egui::RichText::new(status_text(app, campaign, is_installed)).color(theme::MUTED));
-                ui.add_space(6.0);
-                ui.horizontal(|ui| action_buttons(app, ui, campaign, is_installed));
-
-                if campaign.id == "ettu" && is_installed {
-                    fallout1_data_section(app, ui);
-                }
-                if matches!(campaign.id, "sonora" | "nevada") && is_installed {
-                    ui.add_space(8.0);
-                    add_to_steam_button(app, ui, campaign);
-                }
-            });
-        });
-    });
-}
-
-/// The card's one-line summary: what the campaign is, and where this install stands with it.
-fn status_text(app: &App, campaign: &Campaign, is_installed: bool) -> String {
-    let state = if campaign.id == app.campaign.id {
-        "Currently active."
-    } else if is_installed {
-        "Installed."
-    } else {
-        "Not installed yet."
-    };
-    let mut status = format!("{} {state}", description(campaign.id));
-    if campaign.id == "ettu" && is_installed && !ettu_install::has_fallout1_data(&app.paths) {
-        status.push_str(" Needs Fallout 1's data extracted before it can start a game.");
-    }
-    status
-}
-
-/// Switch / Install / Check-for-updates / Verify / Uninstall, or the running job's status in
-/// place of all but Switch.
-fn action_buttons(app: &mut App, ui: &mut egui::Ui, campaign: &'static Campaign, is_installed: bool) {
-    let is_active = campaign.id == app.campaign.id;
-    if is_installed && !is_active && ui.button("Switch to this campaign").clicked() {
-        let ctx = ui.ctx().clone();
-        app.request_switch_campaign(&ctx, campaign);
-    }
-    if app.campaigns_busy.contains_key(campaign.id) {
-        crate::gui::widgets::busy_status(ui, app.job_stages.get(campaign.id).map(String::as_str));
-    } else if is_installed {
-        let action_text = match app.campaigns_pending_update.get(campaign.id) {
-            Some(v) => format!("Update ({v})"),
-            None => "Check for updates".to_string(),
-        };
-        if ui.button(action_text).clicked() {
-            start_check_or_update(app, campaign);
-        }
-        // Et Tu's Fallout 1 extraction writes into its folder: don't verify or delete under it.
-        let extracting = campaign.id == "ettu" && app.campaigns_busy.contains_key("ettu-f1");
-        ui.add_enabled_ui(!extracting, |ui| {
-            if ui.button("Verify install").on_hover_text("Look for missing or damaged files").clicked() {
-                start_verify(app, campaign);
+    let cards = CAMPAIGNS
+        .iter()
+        .map(|campaign| {
+            let installed = campaign.is_installed(&app.paths);
+            let status = if campaign.id == app.campaign.id && installed {
+                "active"
+            } else if installed {
+                "installed"
+            } else {
+                "missing"
+            };
+            CampaignCard {
+                id: campaign.id.into(),
+                badge: campaign.badge.into(),
+                name: campaign.name.into(),
+                description: description(campaign.id).into(),
+                cover: app.cover(campaign.id),
+                accent: color_from_hex(campaign.accent),
+                status: status.into(),
+                busy: app.campaigns_busy.contains_key(campaign.id),
+                stage: app.job_stages.get(campaign.id).cloned().unwrap_or_else(|| "Working\u{2026}".to_string()).into(),
+                update: app.campaigns_pending_update.get(campaign.id).cloned().unwrap_or_default().into(),
+                show_f1: campaign.id == "ettu" && installed,
+                f1_done: campaign.id == "ettu" && ettu_install::has_fallout1_data(&app.paths),
+                can_add_to_steam: installed && matches!(campaign.id, "sonora" | "nevada"),
             }
-            if ui.button("Uninstall\u{2026}").clicked() {
-                request_uninstall(app, campaign);
-            }
-        });
-    } else if ui.button("Install").clicked() {
-        start_install(app, campaign);
+        })
+        .collect();
+    sync(&app.models.cards, cards);
+    api.set_f1_error(app.fallout1_path_error.clone().unwrap_or_default().into());
+    api.set_f1_busy(app.campaigns_busy.contains_key("ettu-f1"));
+    api.set_f1_stage(app.job_stages.get("ettu-f1").cloned().unwrap_or_default().into());
+    api.set_ettu_steam_option(steam_launch_option(Some("ettu")).0.into());
+}
+
+pub fn wire(app: &Rc<RefCell<App>>, window: &AppWindow) {
+    let api = window.global::<CampaignsApi>();
+    let a = app.clone();
+    api.on_install(move |id| with_campaign(&a, &id, start_install));
+    let a = app.clone();
+    api.on_switch(move |id| with_campaign(&a, &id, App::request_switch_campaign));
+    let a = app.clone();
+    api.on_check_update(move |id| with_campaign(&a, &id, start_check_or_update));
+    let a = app.clone();
+    api.on_verify(move |id| with_campaign(&a, &id, start_verify));
+    let a = app.clone();
+    api.on_uninstall(move |id| with_campaign(&a, &id, request_uninstall));
+    let a = app.clone();
+    api.on_add_to_steam(move |id| with_campaign(&a, &id, request_add_to_steam));
+    let a = app.clone();
+    api.on_f1_browse(move || with_app(&a, browse_for_fallout1_master_dat));
+    let a = app.clone();
+    api.on_f1_extract(move || with_app(&a, start_fallout1_extract));
+    let a = app.clone();
+    api.on_copy(move |text| with_app(&a, move |app| app.copy_text(&text)));
+}
+
+/// Run `action` on the campaign called `id`, if there is one.
+fn with_campaign(app: &Rc<RefCell<App>>, id: &str, action: fn(&mut App, &'static Campaign)) {
+    let Some(campaign) = by_id(id) else { return };
+    with_app(app, move |app| action(app, campaign));
+}
+
+fn f1_path(app: &App) -> String {
+    app.window.upgrade().map_or_default(|w| w.global::<CampaignsApi>().get_f1_path().to_string())
+}
+
+fn set_f1_path(app: &App, path: &str) {
+    if let Some(window) = app.window.upgrade() {
+        window.global::<CampaignsApi>().set_f1_path(path.into());
     }
 }
 
-/// Et Tu only: where to find Fallout 1's MASTER.DAT and the button that extracts it, plus the
-/// Steam launch option that makes Fallout 1's own Steam entry open Et Tu.
-fn fallout1_data_section(app: &mut App, ui: &mut egui::Ui) {
-    maybe_autodetect_fallout1(app);
-    ui.add_space(8.0);
-    ui.label(
-        egui::RichText::new(
-            "Path to a Fallout 1 copy you already own's MASTER.DAT (needed once, to pull its \
-             data into Et Tu):",
-        )
-        .color(theme::MUTED)
-        .small(),
+/// Sonora and Nevada have no Steam app of their own, so offer to add the launcher as a
+/// non-Steam game that opens straight into the campaign.
+fn request_add_to_steam(app: &mut App, campaign: &'static Campaign) {
+    app.confirm(
+        "Add to Steam",
+        &format!(
+            "Add this launcher to your Steam library as a non-Steam game that opens {}? This edits \
+             Steam's shortcuts.vdf, after backing it up.",
+            campaign.name
+        ),
+        "Add to Steam",
+        false,
+        ConfirmAction::AddCampaignToSteam(campaign),
     );
-    ui.horizontal(|ui| {
-        let path_field = egui::TextEdit::singleline(&mut app.fallout1_path)
-            .desired_width(300.0)
-            .hint_text("/path/to/Fallout 1/MASTER.DAT");
-        if ui.add(path_field).changed() {
-            app.fallout1_path_error = None;
-        }
-        if ui.button("Browse\u{2026}").clicked() {
-            browse_for_fallout1_master_dat(app);
-            app.fallout1_path_error = None;
-        }
-        if app.campaigns_busy.contains_key("ettu-f1") {
-            crate::gui::widgets::busy_status(ui, app.job_stages.get("ettu-f1").map(String::as_str));
-        } else if ui.button("Extract").clicked() {
-            start_fallout1_extract(app);
-        }
-    });
-    if let Some(err) = &app.fallout1_path_error {
-        ui.label(egui::RichText::new(err).color(theme::DANGER).small());
-    }
-    ui.add_space(4.0);
-    ui.label(
-        egui::RichText::new(
-            "Paste into Fallout 1's own Steam entry (Properties \u{2192} General \u{2192} Launch \
-             Options) so pressing Play there opens straight into Et Tu instead:",
-        )
-        .color(theme::MUTED)
-        .small(),
-    );
-    ui.horizontal(|ui| {
-        let (option_text, _verified) = steam_launch_option(Some("ettu"));
-        let mut buf = option_text.clone();
-        ui.add(egui::TextEdit::singleline(&mut buf).desired_width(420.0).interactive(false));
-        if ui.button("Copy").clicked() {
-            ui.ctx().copy_text(option_text);
-        }
-    });
-}
-
-/// Sonora / Nevada have no Steam app of their own, so offer to add the launcher as a
-/// non-Steam game forced into this campaign (after a confirmation dialog).
-fn add_to_steam_button(app: &mut App, ui: &mut egui::Ui, campaign: &'static Campaign) {
-    let hover = format!(
-        "Adds this launcher as a non-Steam game, forced into this campaign - {} has no \
-         Steam app of its own to paste launch options into.",
-        campaign.name
-    );
-    if ui.button("Add to Steam\u{2026}").on_hover_text(hover).clicked() {
-        app.pending_confirm = Some(PendingConfirm {
-            title: "Add to Steam".to_string(),
-            message: format!(
-                "Add this launcher to your Steam library as a non-Steam game, forced into {}? \
-                 This edits Steam's own shortcuts.vdf (backed up first).",
-                campaign.name
-            ),
-            action: ConfirmAction::AddCampaignToSteam(campaign),
-        });
-    }
-}
-
-/// The campaign's cover art (see `GLOSSARY.md`'s "Cover art" entry), scaled down to a small
-/// store-tile thumbnail. Distinct from `campaign.badge` (the bracket-text code), which stays
-/// put everywhere else per ADR 0008 - this is additive, shown only here (and on RPU's own
-/// tab, which reuses CE's cover rather than getting its own - see `pages::rpu`).
-pub(crate) fn cover_thumbnail(ui: &mut egui::Ui, campaign: &Campaign) {
-    let width = 84.0;
-    ui.add(
-        egui::Image::from_bytes(campaign.cover_uri, campaign.cover)
-            .fit_to_exact_size(egui::vec2(width, width * 1.5))
-            .corner_radius(6.0),
-    );
-    ui.add_space(12.0);
 }
 
 pub(crate) fn start_install(app: &mut App, campaign: &'static Campaign) {
@@ -276,10 +194,10 @@ fn maybe_autodetect_fallout1(app: &mut App) {
         return;
     }
     app.fallout1_autodetect_tried = true;
-    if app.fallout1_path.trim().is_empty()
+    if f1_path(app).trim().is_empty()
         && let Some(master_dat) = detect_fallout1_master_dat(&app.paths)
     {
-        app.fallout1_path = master_dat.to_string_lossy().into_owned();
+        set_f1_path(app, &master_dat.to_string_lossy());
     }
 }
 
@@ -307,7 +225,8 @@ fn detect_fallout1_master_dat(paths: &Paths) -> Option<PathBuf> {
 fn browse_for_fallout1_master_dat(app: &mut App) {
     let mut dialog =
         rfd::FileDialog::new().set_title("Locate Fallout 1's MASTER.DAT").add_filter("MASTER.DAT", &["dat", "DAT"]);
-    let start_dir = Path::new(app.fallout1_path.trim())
+    let typed = f1_path(app);
+    let start_dir = Path::new(typed.trim())
         .parent()
         .filter(|dir| dir.is_dir())
         .map(Path::to_path_buf)
@@ -316,17 +235,19 @@ fn browse_for_fallout1_master_dat(app: &mut App) {
         dialog = dialog.set_directory(dir);
     }
     if let Some(path) = dialog.pick_file() {
-        app.fallout1_path = path.to_string_lossy().into_owned();
+        set_f1_path(app, &path.to_string_lossy());
+        app.fallout1_path_error = None;
     }
 }
 
 fn start_fallout1_extract(app: &mut App) {
-    if app.fallout1_path.trim().is_empty() {
-        app.fallout1_path_error = Some("Type the path to Fallout 1's MASTER.DAT above first.".to_string());
+    let typed = f1_path(app);
+    if typed.trim().is_empty() {
+        app.fallout1_path_error = Some("Enter the path to Fallout 1's MASTER.DAT first, or use Browse.".to_string());
         return;
     }
     app.fallout1_path_error = None;
-    let master_dat = PathBuf::from(app.fallout1_path.trim());
+    let master_dat = PathBuf::from(typed.trim());
     let target = *by_id("ettu").expect("\"ettu\" is a registered campaign");
     app.campaigns_busy.insert("ettu-f1", "Extracting\u{2026}".to_string());
     app.job_stages.insert("ettu-f1".to_string(), "Extracting\u{2026}".to_string());
@@ -345,12 +266,9 @@ fn start_fallout1_extract(app: &mut App) {
 pub(crate) fn add_to_steam_now(app: &mut App, campaign: &'static Campaign) {
     match add_campaign_to_steam(campaign) {
         Ok(_) => {
-            app.info_dialog = Some((
-                "Added to Steam".to_string(),
-                "Restart Steam to see it in your library (under the non-Steam games section).".to_string(),
-            ));
+            app.show_info("Added to Steam", "Restart Steam to see it in your library, under non-Steam games.");
         }
-        Err(e) => app.error_dialog = Some(("Couldn't add to Steam".to_string(), crate::gui::errors::friendly(&e))),
+        Err(e) => app.show_error("Couldn't add to Steam", &crate::gui::errors::friendly(&e)),
     }
 }
 
@@ -398,7 +316,7 @@ pub(crate) fn on_verify_done(app: &mut App, id: &'static str, report: &VerifyRep
                  were checked. Reinstalling or updating it once enables the full check.",
             );
         }
-        app.info_dialog = Some((format!("{}: install looks good", campaign.name), message));
+        app.show_info(&format!("{}: install looks good", campaign.name), &message);
         return;
     }
 
@@ -408,10 +326,10 @@ pub(crate) fn on_verify_done(app: &mut App, id: &'static str, report: &VerifyRep
                          Use Steam's or GOG's \"Verify integrity of game files\" to restore them.";
 
     if !report.any_repairable() {
-        app.error_dialog = Some((
-            format!("{}: problems found", campaign.name),
-            format!("{}\n\n{own_game_note}", problem_list(&unfixable)),
-        ));
+        app.show_error(
+            &format!("{}: problems found", campaign.name),
+            &format!("{}\n\n{own_game_note}", problem_list(&unfixable)),
+        );
         return;
     }
 
@@ -430,11 +348,13 @@ pub(crate) fn on_verify_done(app: &mut App, id: &'static str, report: &VerifyRep
         problem_list(&fixable),
         campaign.name
     );
-    app.pending_confirm = Some(PendingConfirm {
-        title: format!("Repair {}?", campaign.name),
-        message,
-        action: ConfirmAction::RepairCampaign(campaign),
-    });
+    app.confirm(
+        &format!("Repair {}?", campaign.name),
+        &message,
+        "Repair",
+        false,
+        ConfirmAction::RepairCampaign(campaign),
+    );
 }
 
 fn request_uninstall(app: &mut App, campaign: &'static Campaign) {
@@ -459,24 +379,26 @@ fn request_uninstall(app: &mut App, campaign: &'static Campaign) {
             ),
         }
     };
-    app.pending_confirm = Some(PendingConfirm {
-        title: format!("Uninstall {}", campaign.name),
-        message,
-        action: ConfirmAction::UninstallCampaign(campaign),
-    });
+    app.confirm(
+        &format!("Uninstall {}?", campaign.name),
+        &message,
+        "Uninstall",
+        true,
+        ConfirmAction::UninstallCampaign(campaign),
+    );
 }
 
 /// Runs once the player confirms: moves off the campaign first if it's the active one (so
 /// no autosave writes its settings back into a folder being deleted), then deletes in the
 /// background.
-pub(crate) fn uninstall_now(app: &mut App, ctx: &egui::Context, campaign: &'static Campaign) {
+pub(crate) fn uninstall_now(app: &mut App, campaign: &'static Campaign) {
     if app.campaign.id == campaign.id {
         let fallback = installed_campaigns(&app.paths)
             .into_iter()
             .find(|c| c.id != campaign.id)
             .or_else(|| by_id(crate::backend::campaigns::DEFAULT_ID).filter(|c| c.id != campaign.id));
         if let Some(other) = fallback {
-            app.switch_campaign(ctx, other);
+            app.switch_campaign(other);
         }
     }
     app.campaigns_pending_update.remove(campaign.id);
@@ -496,15 +418,13 @@ pub(crate) fn on_uninstall_done(app: &mut App, id: &'static str, result: Result<
     let name = by_id(id).map_or(id, |c| c.name);
     match result {
         Ok(UninstallResult { kept_saves: Some(saves) }) => {
-            app.info_dialog =
-                Some((format!("{name} uninstalled"), format!("Your saves are still in {}.", saves.display())));
+            app.show_info(&format!("{name} uninstalled"), &format!("Your saves are still in {}.", saves.display()));
         }
         Ok(UninstallResult { kept_saves: None }) => {
-            app.info_dialog = Some((format!("{name} uninstalled"), format!("{name} has been removed.")));
+            app.show_info(&format!("{name} uninstalled"), &format!("{name} has been removed."));
         }
         Err(e) => {
-            app.error_dialog =
-                Some(("Uninstall failed".to_string(), format!("{name}: {}", crate::gui::errors::friendly(&e))));
+            app.show_error("Uninstall failed", &format!("{name}: {}", crate::gui::errors::friendly(&e)));
         }
     }
 }

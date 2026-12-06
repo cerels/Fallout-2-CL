@@ -1,0 +1,180 @@
+// The Mods page: installed mods as a numbered load order (later overrides earlier), and
+// separately the catalog mods that can be downloaded. RPU's own files never appear here
+// (GLOSSARY.md: they're managed on the Restoration Project page).
+
+import { Theme } from "theme.slint";
+import { Body, Muted, Small, Mono, Button, Check, Spinner, Panel, PageHeader } from "widgets.slint";
+
+export struct ModItem {
+    // Index into `ModsPage::rows` on the Rust side.
+    row: int,
+    // 1-based load order position; 0 for rows that aren't in the load order.
+    number: int,
+    name: string,
+    subtitle: string,
+    enabled: bool,
+    orderable: bool,
+    can-up: bool,
+    can-down: bool,
+    busy: bool,
+    stage: string,
+    update: string,
+    has-source: bool,
+}
+
+// Filled and handled by `gui::pages::mods`.
+export global ModsApi {
+    in property <[ModItem]> installed;
+    in property <[ModItem]> available;
+    in property <string> empty-hint;
+    callback toggle(int, bool);
+    callback move(int, int);
+    callback download(int);
+    callback delete(int);
+    callback source(int);
+    callback open-folder();
+}
+
+component ModLine inherits Rectangle {
+    in property <ModItem> item;
+    in property <bool> first;
+    in property <bool> installed;
+    min-height: 56px;
+
+    if !root.first: Rectangle {
+        y: 0;
+        height: 1px;
+        background: Theme.line;
+    }
+    HorizontalLayout {
+        padding-top: 10px;
+        padding-bottom: 10px;
+        spacing: 12px;
+        if root.installed: Mono {
+            width: 28px;
+            text: item.number > 0 ? (item.number < 10 ? "0" + item.number : item.number) : "··";
+            color: item.enabled ? Theme.accent : Theme.faint;
+            font-weight: 700;
+            vertical-alignment: center;
+        }
+        if root.installed && item.orderable: VerticalLayout {
+            alignment: center;
+            Check {
+                checked: item.enabled;
+                label: "Enable " + item.name;
+                toggled(on) => { ModsApi.toggle(item.row, on); }
+            }
+        }
+        if root.installed && !item.orderable: Rectangle { width: 20px; }
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: item.name;
+                font-family: Theme.sans;
+                font-weight: 700;
+                font-size: Theme.body;
+                color: root.installed && !item.enabled && item.orderable ? Theme.muted : Theme.strong;
+                overflow: elide;
+            }
+            if item.subtitle != "": Small {
+                text: item.subtitle;
+            }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: end;
+            horizontal-stretch: 0;
+            if item.busy: Spinner {
+                stage: item.stage;
+            }
+            if !item.busy && root.installed && item.orderable: Button {
+                text: "▲";
+                compact: true;
+                width: 30px;
+                enabled: item.can-up;
+                accessible-label: "Move " + item.name + " up";
+                clicked => { ModsApi.move(item.row, -1); }
+            }
+            if !item.busy && root.installed && item.orderable: Button {
+                text: "▼";
+                compact: true;
+                width: 30px;
+                enabled: item.can-down;
+                accessible-label: "Move " + item.name + " down";
+                clicked => { ModsApi.move(item.row, 1); }
+            }
+            if !item.busy && item.update != "": Button {
+                text: "Update to " + item.update;
+                kind: "primary";
+                compact: true;
+                clicked => { ModsApi.download(item.row); }
+            }
+            if !item.busy && !root.installed: Button {
+                text: "Download";
+                kind: "primary";
+                compact: true;
+                clicked => { ModsApi.download(item.row); }
+            }
+            if !item.busy && item.has-source: Button {
+                text: "Source";
+                kind: "quiet";
+                compact: true;
+                accessible-description: "Open this mod's homepage";
+                clicked => { ModsApi.source(item.row); }
+            }
+            if !item.busy && root.installed: Button {
+                text: "Delete…";
+                kind: "danger";
+                compact: true;
+                clicked => { ModsApi.delete(item.row); }
+            }
+        }
+    }
+}
+
+export component ModsPage inherits VerticalLayout {
+    spacing: 18px;
+    HorizontalLayout {
+        spacing: 12px;
+        PageHeader {
+            title: "Mods";
+            intro: "Tick a mod to turn it on. Mods further down the load order override the ones above them.";
+        }
+        VerticalLayout {
+            alignment: start;
+            horizontal-stretch: 0;
+            Button {
+                text: "Open mods folder";
+                clicked => { ModsApi.open-folder(); }
+            }
+        }
+    }
+    Panel {
+        title: "LOAD ORDER";
+        note: ModsApi.installed.length == 0 ? "" : ModsApi.installed.length == 1 ? "1 mod" : ModsApi.installed.length + " mods";
+        if ModsApi.installed.length == 0: Muted {
+            text: ModsApi.empty-hint;
+        }
+        VerticalLayout {
+            for item[i] in ModsApi.installed: ModLine {
+                item: item;
+                first: i == 0;
+                installed: true;
+            }
+        }
+    }
+    if ModsApi.available.length > 0: Panel {
+        title: "AVAILABLE TO DOWNLOAD";
+        Small {
+            text: "Mods that fallout2-ce supports. Downloading adds them to the end of the load order.";
+        }
+        VerticalLayout {
+            for item[i] in ModsApi.available: ModLine {
+                item: item;
+                first: i == 0;
+                installed: false;
+            }
+        }
+    }
+}

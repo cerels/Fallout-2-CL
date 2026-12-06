@@ -1,0 +1,240 @@
+// The Campaigns page: one full-width card per campaign, each with a status tag and one
+// main action (Install or Switch). Maintenance actions sit beside it; Uninstall is red.
+
+import { Theme } from "theme.slint";
+import { Body, Muted, Small, Mono, Button, Tag, Spinner, TextField, PageHeader } from "widgets.slint";
+
+export struct CampaignCard {
+    id: string,
+    badge: string,
+    name: string,
+    description: string,
+    cover: image,
+    accent: color,
+    // "active", "installed" or "missing"
+    status: string,
+    busy: bool,
+    stage: string,
+    update: string,
+    // Et Tu only: installed, so the Fallout 1 data step applies.
+    show-f1: bool,
+    f1-done: bool,
+    can-add-to-steam: bool,
+}
+
+// Filled and handled by `gui::pages::campaigns`.
+export global CampaignsApi {
+    in property <[CampaignCard]> cards;
+    in-out property <string> f1-path;
+    in property <string> f1-error;
+    in property <bool> f1-busy;
+    in property <string> f1-stage;
+    in property <string> ettu-steam-option;
+    callback install(string);
+    callback switch(string);
+    callback check-update(string);
+    callback verify(string);
+    callback uninstall(string);
+    callback add-to-steam(string);
+    callback f1-browse();
+    callback f1-extract();
+    callback copy(string);
+}
+
+component Fallout1Step inherits VerticalLayout {
+    in property <CampaignCard> card;
+    spacing: 8px;
+
+    Rectangle {
+        height: 1px;
+        background: Theme.line;
+    }
+    if card.f1-done: HorizontalLayout {
+        spacing: 10px;
+        Tag {
+            text: "F1 DATA OK";
+            tone: Theme.success;
+        }
+        Muted {
+            text: "Fallout 1's data is extracted. Et Tu is ready to play.";
+            vertical-alignment: center;
+        }
+    }
+    if !card.f1-done: VerticalLayout {
+        spacing: 8px;
+        HorizontalLayout {
+            spacing: 10px;
+            Tag {
+                text: "ONE MORE STEP";
+                tone: Theme.warning;
+            }
+            Body {
+                text: "Extract the data from a Fallout 1 copy you own. Point this at its MASTER.DAT.";
+                vertical-alignment: center;
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            TextField {
+                text <=> CampaignsApi.f1-path;
+                placeholder: "/path/to/Fallout 1/MASTER.DAT";
+                label: "Fallout 1 MASTER.DAT path";
+                enabled: !CampaignsApi.f1-busy;
+            }
+            Button {
+                text: "Browse…";
+                enabled: !CampaignsApi.f1-busy;
+                horizontal-stretch: 0;
+                clicked => { CampaignsApi.f1-browse(); }
+            }
+            if !CampaignsApi.f1-busy: Button {
+                text: "Extract";
+                kind: "primary";
+                horizontal-stretch: 0;
+                clicked => { CampaignsApi.f1-extract(); }
+            }
+            if CampaignsApi.f1-busy: Spinner {
+                stage: CampaignsApi.f1-stage;
+                horizontal-stretch: 0;
+            }
+        }
+        if CampaignsApi.f1-error != "": Small {
+            text: CampaignsApi.f1-error;
+            color: Theme.danger;
+        }
+    }
+    Small {
+        text: "To open Et Tu from Fallout 1's own Steam entry, paste this into its Properties → General → Launch Options:";
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        TextField {
+            value: CampaignsApi.ettu-steam-option;
+            read-only: true;
+            mono: true;
+            label: "Steam launch option for Et Tu";
+        }
+        Button {
+            text: "Copy";
+            horizontal-stretch: 0;
+            clicked => { CampaignsApi.copy(CampaignsApi.ettu-steam-option); }
+        }
+    }
+}
+
+component CampaignPanel inherits Rectangle {
+    in property <CampaignCard> card;
+    background: Theme.panel;
+    border-width: 1px;
+    border-color: card.status == "active" ? card.accent.transparentize(40%) : Theme.line;
+    border-radius: Theme.radius;
+
+    HorizontalLayout {
+        padding: 18px;
+        spacing: 18px;
+        VerticalLayout {
+            alignment: start;
+            horizontal-stretch: 0;
+            Rectangle {
+                width: 96px;
+                height: 144px;
+                border-radius: Theme.radius-small;
+                clip: true;
+                Image {
+                    width: parent.width;
+                    height: parent.height;
+                    source: card.cover;
+                    image-fit: cover;
+                    opacity: card.status == "missing" ? 0.55 : 1;
+                }
+            }
+        }
+        VerticalLayout {
+            spacing: 10px;
+            alignment: start;
+            HorizontalLayout {
+                spacing: 10px;
+                Mono {
+                    text: "[" + card.badge + "]";
+                    color: card.accent;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                    horizontal-stretch: 0;
+                }
+                Mono {
+                    text: card.name;
+                    color: Theme.strong;
+                    font-weight: 700;
+                    font-size: 16px;
+                    vertical-alignment: center;
+                    horizontal-stretch: 0;
+                }
+                Rectangle { horizontal-stretch: 1; }
+                if card.update != "": Tag {
+                    text: "UPDATE " + card.update;
+                    tone: Theme.warning;
+                }
+                Tag {
+                    text: card.status == "active" ? "ACTIVE" : card.status == "installed" ? "INSTALLED" : "NOT INSTALLED";
+                    tone: card.status == "active" ? card.accent : card.status == "installed" ? Theme.text : Theme.muted;
+                }
+            }
+            Muted {
+                text: card.description;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                if card.status == "missing" && !card.busy: Button {
+                    text: "Install";
+                    kind: "primary";
+                    clicked => { CampaignsApi.install(card.id); }
+                }
+                if card.status == "installed": Button {
+                    text: "Switch to " + card.name;
+                    kind: "primary";
+                    clicked => { CampaignsApi.switch(card.id); }
+                }
+                if card.busy: Spinner {
+                    stage: card.stage;
+                }
+                if card.status != "missing" && !card.busy: Button {
+                    text: card.update != "" ? "Update to " + card.update : "Check for updates";
+                    kind: card.update != "" ? "primary" : "normal";
+                    clicked => { CampaignsApi.check-update(card.id); }
+                }
+                if card.status != "missing" && !card.busy: Button {
+                    text: "Verify files";
+                    enabled: !(card.id == "ettu" && CampaignsApi.f1-busy);
+                    accessible-description: "Look for missing or damaged files";
+                    clicked => { CampaignsApi.verify(card.id); }
+                }
+                if card.can-add-to-steam && !card.busy: Button {
+                    text: "Add to Steam…";
+                    accessible-description: "Add this launcher to Steam as a non-Steam game that opens this campaign";
+                    clicked => { CampaignsApi.add-to-steam(card.id); }
+                }
+                if card.status != "missing" && !card.busy: Button {
+                    text: "Uninstall…";
+                    kind: "danger";
+                    enabled: !(card.id == "ettu" && CampaignsApi.f1-busy);
+                    clicked => { CampaignsApi.uninstall(card.id); }
+                }
+            }
+            if card.show-f1: Fallout1Step {
+                card: card;
+            }
+        }
+    }
+}
+
+export component CampaignsPage inherits VerticalLayout {
+    spacing: 18px;
+    PageHeader {
+        title: "Campaigns";
+        intro: "Each campaign keeps its own settings, mods and saves. Switching loads them.";
+    }
+    for card in CampaignsApi.cards: CampaignPanel {
+        card: card;
+    }
+}

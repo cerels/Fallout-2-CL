@@ -6,8 +6,9 @@ packagers, or anyone who'd rather build it themselves.
 ## Requirements
 
 - [Rust](https://www.rust-lang.org/tools/install) (stable toolchain, edition 2024).
-- Linux also needs the X11/Wayland dev headers egui builds against:
-  `libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libwayland-dev`
+- Linux also needs the X11/Wayland, fontconfig and udev dev headers the GUI builds against:
+  `libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libwayland-dev
+  libfontconfig-dev libudev-dev pkg-config`
   (Debian/Ubuntu package names; see [.github/workflows/build.yml](../.github/workflows/build.yml)
   for the exact list CI installs).
 
@@ -71,9 +72,10 @@ there with `#[expect(clippy::..., reason = "...")]`, never crate-wide. See
 
 ```
 rust/src/
-├── backend/   campaign + installer logic, schema engine, saves, Steam shortcuts — no egui here
-├── gui/       the egui window: one module per page (campaigns, mods, play, settings, ...)
+├── backend/   campaign + installer logic, schema engine, saves, Steam shortcuts — no GUI code here
+├── gui/       window state and behavior: one module per page (campaigns, mods, play, settings, ...)
 └── main.rs
+rust/ui/       the window layout in Slint (.slint files), built into its own small crate
 ```
 
 The backend/GUI split is deliberate: anything that reads or writes a file lives in `backend/`

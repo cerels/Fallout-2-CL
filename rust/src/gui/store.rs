@@ -1,7 +1,7 @@
 //! Store: the live settings values every settings page reads from and writes through.
 //! Ported from the Python `gui/store.py` - see that file's history for the design this
-//! mirrors. Unlike the Qt build, nothing here needs to *emit* change notifications: egui is
-//! immediate-mode, so every page just re-reads `Store::value` fresh each frame.
+//! mirrors. Nothing here emits change notifications: after every event the GUI rebuilds
+//! its view from `Store::value` (see `gui::app::App::refresh`).
 
 use std::collections::HashMap;
 use std::path::Path;

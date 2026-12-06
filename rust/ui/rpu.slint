@@ -1,0 +1,143 @@
+// The Restoration Project page: RPU's install card, the extras and companion mods it brought
+// in, and its own schema settings (plus the Unofficial Patch's) below.
+
+import { Theme } from "theme.slint";
+import { Body, Muted, Small, Mono, Button, Check, Spinner, Tag, Panel, PageHeader } from "widgets.slint";
+import { SettingItem, SettingsList } from "settings.slint";
+
+export struct BundledItem {
+    row: int,
+    label: string,
+    enabled: bool,
+}
+
+// Filled and handled by `gui::pages::rpu`.
+export global RpuApi {
+    in property <bool> installed;
+    in property <string> version;
+    in property <string> description;
+    in property <image> cover;
+    in property <bool> busy;
+    in property <string> stage;
+    in property <string> action-label;
+    in property <bool> update-pending;
+    in property <[BundledItem]> bundled;
+    callback action();
+    callback uninstall();
+    callback source();
+    callback toggle(int, bool);
+}
+
+export component RpuPage inherits VerticalLayout {
+    in property <[SettingItem]> settings;
+    spacing: 18px;
+
+    PageHeader {
+        title: "Restoration Project";
+        intro: "Restores cut content to Fallout 2. It's part of this campaign, not a separate one.";
+    }
+    Rectangle {
+        background: Theme.panel;
+        border-width: 1px;
+        border-color: Theme.line;
+        border-radius: Theme.radius;
+        HorizontalLayout {
+            padding: 18px;
+            spacing: 18px;
+            VerticalLayout {
+                alignment: start;
+                horizontal-stretch: 0;
+                Rectangle {
+                    width: 96px;
+                    height: 144px;
+                    border-radius: Theme.radius-small;
+                    clip: true;
+                    Image {
+                        width: parent.width;
+                        height: parent.height;
+                        source: RpuApi.cover;
+                        image-fit: cover;
+                    }
+                }
+            }
+            VerticalLayout {
+                spacing: 10px;
+                alignment: start;
+                HorizontalLayout {
+                    spacing: 10px;
+                    Mono {
+                        text: "Restoration Project Updated";
+                        font-weight: 700;
+                        font-size: 16px;
+                        color: Theme.strong;
+                        vertical-alignment: center;
+                        horizontal-stretch: 0;
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    if RpuApi.update-pending: Tag {
+                        text: "UPDATE AVAILABLE";
+                        tone: Theme.warning;
+                    }
+                    Tag {
+                        text: RpuApi.installed ? "INSTALLED " + RpuApi.version : "NOT INSTALLED";
+                        tone: RpuApi.installed ? Theme.accent : Theme.muted;
+                    }
+                }
+                Muted {
+                    text: RpuApi.description;
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    if RpuApi.busy: Spinner {
+                        stage: RpuApi.stage;
+                    }
+                    if !RpuApi.busy: Button {
+                        text: RpuApi.action-label;
+                        kind: !RpuApi.installed || RpuApi.update-pending ? "primary" : "normal";
+                        clicked => { RpuApi.action(); }
+                    }
+                    Button {
+                        text: "Source";
+                        kind: "quiet";
+                        accessible-description: "Open the Restoration Project's homepage";
+                        clicked => { RpuApi.source(); }
+                    }
+                    if RpuApi.installed && !RpuApi.busy: Button {
+                        text: "Uninstall…";
+                        kind: "danger";
+                        clicked => { RpuApi.uninstall(); }
+                    }
+                }
+            }
+        }
+    }
+    if RpuApi.bundled.length > 0: Panel {
+        title: "BUNDLED CONTENT";
+        Small {
+            text: "Optional extras and companion mods that came with the Restoration Project.";
+        }
+        VerticalLayout {
+            spacing: 10px;
+            for item in RpuApi.bundled: HorizontalLayout {
+                spacing: 12px;
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 0;
+                    Check {
+                        checked: item.enabled;
+                        label: item.label;
+                        toggled(on) => { RpuApi.toggle(item.row, on); }
+                    }
+                }
+                Body {
+                    text: item.label;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+    SettingsList {
+        items: root.settings;
+    }
+}

@@ -25,12 +25,10 @@ pub struct Campaign {
     pub badge: &'static str,
     /// Badge color (hex).
     pub accent: &'static str,
-    /// This campaign's cover art (600x900 PNG bytes, embedded at build time) and the URI
-    /// `egui_extras`'s image loader caches its decoded texture under - see `GLOSSARY.md`'s
+    /// This campaign's cover art (600x900 PNG bytes, embedded at build time) - see `GLOSSARY.md`'s
     /// "Cover art" entry and `docs/adr/0010-campaign-cover-art.md`. Each cover is the campaign's
     /// own official promotional art, not something this project drew.
     pub cover: &'static [u8],
-    pub cover_uri: &'static str,
     /// Whether this campaign's config uses the same file/section/key format as Vanilla/CE
     /// (see GLOSSARY.md's "Shareable campaign" and `docs/adr/0003-shared-settings-sync-on-save.md`),
     /// so a `Setting::shared` value can sync straight into it. True for every campaign now
@@ -58,7 +56,6 @@ pub const CAMPAIGNS: &[Campaign] = &[
         badge: "F2",
         accent: "#5dfc8a",
         cover: include_bytes!("../../assets/covers/ce.png"),
-        cover_uri: "bytes://covers/ce.png",
         shareable: true,
     },
     Campaign {
@@ -69,7 +66,6 @@ pub const CAMPAIGNS: &[Campaign] = &[
         badge: "ET",
         accent: "#5d9dfc",
         cover: include_bytes!("../../assets/covers/ettu.png"),
-        cover_uri: "bytes://covers/ettu.png",
         shareable: true,
     },
     Campaign {
@@ -80,7 +76,6 @@ pub const CAMPAIGNS: &[Campaign] = &[
         badge: "SO",
         accent: "#ffb84d",
         cover: include_bytes!("../../assets/covers/sonora.png"),
-        cover_uri: "bytes://covers/sonora.png",
         shareable: true,
     },
     Campaign {
@@ -91,7 +86,6 @@ pub const CAMPAIGNS: &[Campaign] = &[
         badge: "NV",
         accent: "#ff7a5d",
         cover: include_bytes!("../../assets/covers/nevada.png"),
-        cover_uri: "bytes://covers/nevada.png",
         shareable: true,
     },
 ];
