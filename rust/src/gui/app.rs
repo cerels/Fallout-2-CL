@@ -20,7 +20,7 @@ use crate::backend::schema::{Catalog, load_catalog};
 use super::jobs::{JobOutcome, Jobs, fresh_paths};
 use super::pages;
 use super::pages::mods::ModsPage;
-use super::pages::play::PlayPage;
+use super::pages::play::{PlayAction, PlayPage};
 use super::store::Store;
 use super::theme;
 
@@ -33,6 +33,7 @@ pub(crate) enum ConfirmAction {
     UninstallRpu,
     DeleteMod { dat: String, extra: Vec<String>, catalog_id: Option<String>, extract_to: Option<String> },
     SwitchCampaign(&'static Campaign),
+    DeleteSave(u32),
 }
 
 pub(crate) struct PendingConfirm {
@@ -413,6 +414,7 @@ impl App {
             ConfirmAction::DeleteMod { dat, extra, catalog_id, extract_to } => {
                 pages::mods::delete_mod_now(self, &dat, &extra, catalog_id, extract_to);
             }
+            ConfirmAction::DeleteSave(slot) => pages::play::delete_save_now(self, slot),
         }
     }
 
@@ -734,11 +736,11 @@ impl App {
     fn draw_current_page(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let Some(entry_key) = self.nav.get(self.current).map(NavEntry::key) else { return };
         match entry_key.as_str() {
-            "play" => {
-                if self.play.show(ui, ctx) {
-                    self.on_play_or_install_clicked(false);
-                }
-            }
+            "play" => match self.play.show(ui, ctx) {
+                PlayAction::None => {}
+                PlayAction::PlayNow => self.on_play_or_install_clicked(false),
+                action => pages::play::handle_save_action(self, action),
+            },
             "campaigns" => pages::campaigns::show(self, ui),
             "rpu" => pages::rpu::show(self, ui),
             "mods" => pages::mods::show(self, ui),
