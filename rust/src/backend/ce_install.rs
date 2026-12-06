@@ -1,19 +1,23 @@
 //! Installing Fallout 2 CE itself: detecting a vanilla game directory with no CE engine yet,
 //! downloading the fallout2-ce/fallout2-ce fork's current build, and placing the engine
-//! binary + ce.dat. Linux and Windows for now; macOS ships as a .dmg disk image, which needs
-//! mounting rather than a simple archive extract, so it stays a manual install for now - see
-//! `README.md`.
+//! binary + ce.dat. Linux and Windows builds are archives we extract in memory. The macOS
+//! build is a .dmg disk image holding an app bundle (with ce.dat inside it), so there we mount
+//! it with `hdiutil`, copy the whole `.app` into the campaign root as `paths::CE_MAC_APP`, and
+//! detach again. `paths::find_bin` then finds the executable inside that bundle.
 //!
 //! The fork ships a single continuously-overwritten prerelease (tag "continious", sic)
 //! rather than versioned releases, so there's nothing to pin a version against - we just
 //! record when the build we fetched was published, for display elsewhere in the launcher.
 
 use std::collections::{BTreeMap, HashSet};
+use std::ffi::OsStr;
 use std::io::{self, Read};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::Duration;
 
-use super::paths::Paths;
+use super::log;
+use super::paths::{self, Paths};
 
 const CE_REPO: &str = "fallout2-ce/fallout2-ce";
 const CE_RELEASE_TAG: &str = "continious";
@@ -22,20 +26,24 @@ const CE_RELEASE_TAG: &str = "continious";
 enum ArchiveKind {
     Tar,
     Zip,
+    /// A macOS disk image with the app bundle in it; see `install_from_dmg`.
+    Dmg,
 }
 
 struct CeAsset {
     file_name: &'static str,
     kind: ArchiveKind,
+    /// The engine binary inside a Tar/Zip archive. Unused for Dmg, whose executable is
+    /// whatever the app bundle's own `Info.plist` names.
     bin_name: &'static str,
 }
 
-/// True for an OS this module has a build for at all (Linux, Windows) - regardless of
+/// True for an OS this module has a build for at all (Linux, Windows, macOS) - regardless of
 /// whether this specific CPU architecture turns out to have one too. Mirrors Python's
 /// two-layer check: `needs_ce_install` only looks at the OS, and a missing-architecture
 /// build only surfaces later, as an error from `install_ce` itself.
 fn os_has_any_build() -> bool {
-    matches!(std::env::consts::OS, "linux" | "windows")
+    matches!(std::env::consts::OS, "linux" | "windows" | "macos")
 }
 
 /// (asset filename, archive kind, engine binary name inside it) for this OS/CPU, picked at
@@ -61,6 +69,8 @@ fn asset_for_platform() -> Result<CeAsset, String> {
         ("windows", "x86") => {
             CeAsset { file_name: "fallout2-ce-windows-x86.zip", kind: ArchiveKind::Zip, bin_name: "fallout2-ce.exe" }
         }
+        // One universal (Intel + Apple Silicon) build, so any Mac CPU gets the same image.
+        ("macos", _) => CeAsset { file_name: "fallout2-ce-macos.dmg", kind: ArchiveKind::Dmg, bin_name: "fallout2-ce" },
         (os, arch) => return Err(format!("No Fallout 2 CE build available for this platform/CPU ({os}/{arch}).")),
     };
     Ok(asset)
@@ -164,6 +174,7 @@ fn extract_members(
                 }
             }
         }
+        ArchiveKind::Dmg => return Err("A disk image can't be extracted like an archive.".to_string()),
         ArchiveKind::Zip => {
             let mut zip = zip::ZipArchive::new(archive).map_err(|e| e.to_string())?;
             for i in 0..zip.len() {
@@ -184,16 +195,30 @@ fn extract_members(
     Ok(found)
 }
 
-/// Download and place the fallout2-ce binary + ce.dat in the active campaign's root. Never
-/// touches any existing vanilla files - only adds the CE engine files.
+/// Download and place the fallout2-ce binary + ce.dat (on macOS, the app bundle) in the
+/// active campaign's root. Never touches any existing vanilla files - only adds CE's own.
 pub fn install_ce(paths: &Paths, on_stage: &dyn Fn(&str)) -> Result<(), String> {
     let asset = asset_for_platform()?;
     let (url, filename, published_at) = resolve_ce_download()?;
     let archive = super::staging::download(paths, &url, "ce")?;
     on_stage("Installing\u{2026}");
 
+    if asset.kind == ArchiveKind::Dmg {
+        install_from_dmg(paths, archive.path())?;
+    } else {
+        install_from_archive(paths, &asset, archive.open()?)?;
+    }
+
+    let mut state = BTreeMap::new();
+    state.insert("published_at".to_string(), published_at);
+    state.insert("asset".to_string(), filename);
+    save_ce_state(paths, &state).map_err(|e| e.to_string())
+}
+
+/// Linux/Windows: pull the binary and ce.dat out of the release archive into the root.
+fn install_from_archive(paths: &Paths, asset: &CeAsset, archive: std::fs::File) -> Result<(), String> {
     let wanted: HashSet<&str> = [asset.bin_name, "ce.dat"].into_iter().collect();
-    let members = extract_members(archive.open()?, asset.kind, &wanted)?;
+    let members = extract_members(archive, asset.kind, &wanted)?;
     let mut missing: Vec<&&str> = wanted.iter().filter(|w| !members.contains_key(**w)).collect();
     if !missing.is_empty() {
         missing.sort();
@@ -203,20 +228,115 @@ pub fn install_ce(paths: &Paths, on_stage: &dyn Fn(&str)) -> Result<(), String> 
     for (name, data) in &members {
         std::fs::write(paths.game_dir().join(name), data).map_err(|e| e.to_string())?;
     }
+    make_executable(&paths.game_dir().join(asset.bin_name)).map_err(|e| e.to_string())
+}
 
-    let bin_path = paths.game_dir().join(asset.bin_name);
-    make_executable(&bin_path).map_err(|e| e.to_string())?;
+/// macOS: mount the downloaded disk image (`dmg`) read-only in a temp folder with `hdiutil`,
+/// copy its app bundle into the root (`copy_app_from`), then always detach and clean up,
+/// even when the copy failed.
+fn install_from_dmg(paths: &Paths, dmg: &Path) -> Result<(), String> {
+    let work = std::env::temp_dir().join(format!("f2launcher-ce-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&work);
+    let mount = work.join("mnt");
+    std::fs::create_dir_all(&mount).map_err(|e| e.to_string())?;
 
-    let mut state = BTreeMap::new();
-    state.insert("published_at".to_string(), published_at);
-    state.insert("asset".to_string(), filename);
-    save_ce_state(paths, &state).map_err(|e| e.to_string())
+    let attach_args = [
+        OsStr::new("attach"),
+        OsStr::new("-nobrowse"),
+        OsStr::new("-noautoopen"),
+        OsStr::new("-readonly"),
+        OsStr::new("-mountpoint"),
+        mount.as_os_str(),
+        dmg.as_os_str(),
+    ];
+    if let Err(e) = run_tool("hdiutil", &attach_args) {
+        let _ = std::fs::remove_dir_all(&work);
+        return Err(format!("Couldn't open the fallout2-ce disk image: {e}"));
+    }
+
+    let copied = copy_app_from(&mount, &paths.game_dir());
+
+    let detach = |extra: &[&OsStr]| {
+        let mut args = vec![OsStr::new("detach")];
+        args.extend_from_slice(extra);
+        args.push(mount.as_os_str());
+        run_tool("hdiutil", &args)
+    };
+    let detached = detach(&[]).or_else(|_| detach(&[OsStr::new("-force")]));
+    match &detached {
+        // Only once it's unmounted: before that, `mnt` is the disk image itself.
+        Ok(()) => {
+            let _ = std::fs::remove_dir_all(&work);
+        }
+        Err(e) => {
+            log::warning(format_args!("couldn't detach the fallout2-ce disk image at {}: {e}", mount.display()));
+        }
+    }
+    copied
+}
+
+/// Copy the `.app` found at the top of a mounted disk image into `dest_dir` as
+/// `paths::CE_MAC_APP`, replacing any older copy, and put its `ce.dat` beside it too (the
+/// game looks next to itself first, the same as on Linux/Windows). The new bundle is copied
+/// under a temporary name and only swapped in once it's complete, so a failed copy leaves the
+/// previous install working.
+fn copy_app_from(mount: &Path, dest_dir: &Path) -> Result<(), String> {
+    let mut apps: Vec<PathBuf> = std::fs::read_dir(mount)
+        .map_err(|e| e.to_string())?
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| p.is_dir() && p.extension().is_some_and(|ext| ext == "app"))
+        .collect();
+    apps.sort();
+    let Some(source) = apps.first() else {
+        return Err("The fallout2-ce disk image has no app in it.".to_string());
+    };
+
+    let dest = dest_dir.join(paths::CE_MAC_APP);
+    let staging = dest_dir.join(format!("{}.partial", paths::CE_MAC_APP));
+    let _ = std::fs::remove_dir_all(&staging);
+    copy_bundle(source, &staging)?;
+    if paths::app_bundle_executable(&staging).is_none() {
+        let _ = std::fs::remove_dir_all(&staging);
+        return Err(format!("{} has no game executable in it.", source.display()));
+    }
+    if dest.exists() {
+        std::fs::remove_dir_all(&dest).map_err(|e| e.to_string())?;
+    }
+    std::fs::rename(&staging, &dest).map_err(|e| e.to_string())?;
+
+    let bundled_ce_dat = dest.join("Contents").join("Resources").join("ce.dat");
+    if bundled_ce_dat.is_file() {
+        std::fs::copy(&bundled_ce_dat, dest_dir.join("ce.dat")).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// Copy a whole app bundle, keeping its symlinks, permissions and code signature intact.
+/// `ditto` is Apple's own tool for exactly that; `cp -R` stands in where there's no `ditto`,
+/// which only the tests on Linux ever reach.
+fn copy_bundle(source: &Path, dest: &Path) -> Result<(), String> {
+    if cfg!(target_os = "macos") {
+        run_tool("ditto", &[source.as_os_str(), dest.as_os_str()])
+    } else {
+        run_tool("cp", &[OsStr::new("-R"), source.as_os_str(), dest.as_os_str()])
+    }
+}
+
+/// Run a command-line tool to completion, turning a failure into its own error output.
+fn run_tool(program: &str, args: &[&OsStr]) -> Result<(), String> {
+    let output = Command::new(program).args(args).output().map_err(|e| format!("couldn't run {program}: {e}"))?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    Err(format!("{program} failed ({}): {stderr}", output.status))
 }
 
 /// Shared with the other installers that drop in a downloaded binary (`sonora_install`,
 /// `nevada_install`, `rpu_install`).
 #[cfg(unix)]
-pub(crate) fn make_executable(path: &std::path::Path) -> io::Result<()> {
+pub(crate) fn make_executable(path: &Path) -> io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
     let mut perms = std::fs::metadata(path)?.permissions();
     perms.set_mode(perms.mode() | 0o111);
@@ -225,7 +345,7 @@ pub(crate) fn make_executable(path: &std::path::Path) -> io::Result<()> {
 
 #[cfg(not(unix))]
 #[expect(clippy::unnecessary_wraps, reason = "same signature as the Unix version, which can fail")]
-pub(crate) fn make_executable(_path: &std::path::Path) -> io::Result<()> {
+pub(crate) fn make_executable(_path: &Path) -> io::Result<()> {
     Ok(()) // Windows has no executable bit to set.
 }
 
@@ -388,6 +508,105 @@ mod tests {
             Err(e) => assert!(e.contains("No Fallout 2 CE build available")),
             Ok(_) => assert!(os_has_any_build(), "got an asset on an OS with no build table entry"),
         }
+    }
+
+    /// A fake fallout2-ce app bundle in `dir`, laid out like the real release: the executable
+    /// named by `Info.plist`, and ce.dat under `Resources`.
+    fn fake_ce_app(dir: &Path, name: &str, exe_body: &[u8]) {
+        let contents = dir.join(name).join("Contents");
+        std::fs::create_dir_all(contents.join("MacOS")).unwrap();
+        std::fs::create_dir_all(contents.join("Resources")).unwrap();
+        std::fs::write(contents.join("MacOS").join("fallout2-ce"), exe_body).unwrap();
+        std::fs::write(contents.join("Resources").join("ce.dat"), b"ce-dat").unwrap();
+        let plist = "<dict><key>CFBundleExecutable</key><string>fallout2-ce</string></dict>";
+        std::fs::write(contents.join("Info.plist"), plist).unwrap();
+    }
+
+    #[test]
+    fn copy_app_from_installs_the_bundle_and_its_ce_dat() {
+        let mount = tempfile::tempdir().unwrap();
+        let game = tempfile::tempdir().unwrap();
+        fake_ce_app(mount.path(), "Fallout II Community Edition.app", b"new");
+        std::fs::create_dir_all(mount.path().join(".background")).unwrap();
+
+        copy_app_from(mount.path(), game.path()).unwrap();
+
+        let paths = Paths::new(game.path().to_path_buf());
+        let exe = game.path().join(paths::CE_MAC_APP).join("Contents").join("MacOS").join("fallout2-ce");
+        assert_eq!(paths.game_bin(), exe);
+        assert_eq!(std::fs::read(game.path().join("ce.dat")).unwrap(), b"ce-dat");
+        assert!(!game.path().join(format!("{}.partial", paths::CE_MAC_APP)).exists());
+    }
+
+    #[test]
+    fn copy_app_from_replaces_an_older_bundle_under_any_source_name() {
+        let mount = tempfile::tempdir().unwrap();
+        let game = tempfile::tempdir().unwrap();
+        fake_ce_app(game.path(), paths::CE_MAC_APP, b"old");
+        std::fs::write(game.path().join(paths::CE_MAC_APP).join("stale-file"), b"").unwrap();
+        fake_ce_app(mount.path(), "Renamed Upstream.app", b"new");
+
+        copy_app_from(mount.path(), game.path()).unwrap();
+
+        let app = game.path().join(paths::CE_MAC_APP);
+        assert_eq!(std::fs::read(app.join("Contents").join("MacOS").join("fallout2-ce")).unwrap(), b"new");
+        assert!(!app.join("stale-file").exists(), "old bundle is replaced, not merged into");
+    }
+
+    #[test]
+    fn copy_app_from_errors_and_leaves_the_old_install_when_the_image_has_no_app() {
+        let mount = tempfile::tempdir().unwrap();
+        let game = tempfile::tempdir().unwrap();
+        fake_ce_app(game.path(), paths::CE_MAC_APP, b"old");
+
+        let err = copy_app_from(mount.path(), game.path()).unwrap_err();
+
+        assert!(err.contains("no app"), "{err}");
+        assert!(Paths::new(game.path().to_path_buf()).game_bin().is_file());
+    }
+
+    #[test]
+    fn copy_app_from_rejects_a_bundle_without_an_executable() {
+        let mount = tempfile::tempdir().unwrap();
+        let game = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(mount.path().join("Empty.app").join("Contents")).unwrap();
+
+        let err = copy_app_from(mount.path(), game.path()).unwrap_err();
+
+        assert!(err.contains("no game executable"), "{err}");
+        assert!(!game.path().join(paths::CE_MAC_APP).exists());
+        assert!(!game.path().join(format!("{}.partial", paths::CE_MAC_APP)).exists());
+    }
+
+    /// The real thing, end to end: build a disk image with `hdiutil`, then mount, copy and
+    /// detach it the way an install does. Only macOS has `hdiutil`; CI runs this there.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn install_from_dmg_mounts_copies_and_detaches_a_real_disk_image() {
+        let src = tempfile::tempdir().unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let game = tempfile::tempdir().unwrap();
+        fake_ce_app(src.path(), "Fallout II Community Edition.app", b"engine");
+        let dmg = out.path().join("test.dmg");
+        let create = [
+            OsStr::new("create"),
+            OsStr::new("-volname"),
+            OsStr::new("F2 Launcher Test"),
+            OsStr::new("-srcfolder"),
+            src.path().as_os_str(),
+            OsStr::new("-format"),
+            OsStr::new("UDZO"),
+            dmg.as_os_str(),
+        ];
+        run_tool("hdiutil", &create).unwrap();
+        let paths = Paths::new(game.path().to_path_buf());
+
+        install_from_dmg(&paths, &dmg).unwrap();
+
+        assert_eq!(std::fs::read(paths.game_bin()).unwrap(), b"engine");
+        assert_eq!(std::fs::read(game.path().join("ce.dat")).unwrap(), b"ce-dat");
+        let work = std::env::temp_dir().join(format!("f2launcher-ce-{}", std::process::id()));
+        assert!(!work.exists(), "the image is detached and its temp folder removed");
     }
 
     #[cfg(unix)]

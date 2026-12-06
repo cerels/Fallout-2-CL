@@ -69,3 +69,9 @@ jobs:
 
       - name: Clippy
         run: cargo clippy --locked --all-targets -- -D warnings
+
+      # The CE installer mounts fallout2-ce's .dmg with hdiutil, which only exists on macOS, so
+      # its end-to-end test can only run here.
+      - name: Test CE install (macOS)
+        if: runner.os == 'macOS'
+        run: "cargo test --locked -- ce_install paths::"
