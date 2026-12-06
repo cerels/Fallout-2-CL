@@ -1,5 +1,9 @@
 # Terminal UI blueprint
 
+> Since [ADR 0017](adr/0017-slint-replaces-egui.md) the window is built with Slint. The tokens,
+> colors and layout zones below still describe it (see `rust/ui/theme.slint`); the egui code
+> sketches in §4 are kept as history only.
+
 Full layout and token blueprint for the ADR 0008 terminal-skin escalation. Grounded in the
 actual code: `gui::app::App` (nav + panels), `gui::theme` (visuals/fonts), `gui::widgets`
 (reusable controls), `gui::pages::*` (page bodies), egui/eframe 0.37.

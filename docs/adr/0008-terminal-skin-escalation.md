@@ -44,3 +44,8 @@ unaffected.
   as an illustrative disabled placeholder tab, since removed from the nav entirely - no backup
   functionality exists in `backend::saves` today (it only reads saves for the Play page's
   thumbnail picker), and building it is a separate feature decision.
+
+## Update
+
+ADR 0017 moves the window from egui to Slint. The skin described here carries over unchanged,
+except that corners now get a small 3px radius.

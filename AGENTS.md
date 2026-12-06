@@ -5,7 +5,7 @@ Humans are welcome to read it too. Keep it short: link to docs instead of copyin
 
 ## What this is
 
-A desktop launcher, written in Rust with an egui GUI, for [fallout2-ce](https://github.com/fallout2-ce/fallout2-ce)
+A desktop launcher, written in Rust with a Slint GUI, for [fallout2-ce](https://github.com/fallout2-ce/fallout2-ce)
 and the total conversions that run on it: Fallout et Tu, Fallout: Sonora and Fallout 2: Nevada.
 It also manages the Restoration Project (RPU) and regular mods. It ships as one self-contained
 binary that players drop into their Fallout 2 folder. Olympus 2207 is deliberately not supported
@@ -20,9 +20,13 @@ here and aren't interchangeable. For example, Et Tu is a campaign, not a mod, an
 ```
 rust/src/backend/  all file and network I/O: campaign installers (*_install.rs), INI/DAT parsing,
                    schema engine (schema.rs), saves, launching, Steam shortcuts, self-update, log.
-                   No egui here. Unit-tested and runs headless.
-rust/src/gui/      egui window: app.rs (state, confirmations), jobs.rs (background threads),
-                   errors.rs, theme.rs, pages/ (one module per page). Renders state, calls backend.
+                   No GUI code here. Unit-tested and runs headless.
+rust/src/gui/      window behavior: app.rs (state, refresh, confirmations), jobs.rs (background
+                   threads), errors.rs, gamepad.rs, pages/ (one module per page). Owns all state,
+                   pushes it into the window after every event, calls the backend.
+rust/ui/           the f2launcher-ui crate: Slint layout only (app.slint, theme.slint, widgets.slint,
+                   one .slint per page). A separate crate because Slint's generated code can't live
+                   under the main crate's forbid(unsafe_code) (ADR 0017).
 schemas/           TOML schemas the settings pages are generated from, baked in with include_str!.
   *.toml           core CE engine settings (numbered by page order), catalog.toml (mod catalog)
   mods/*.toml      built-in schemas for popular mods
@@ -44,7 +48,8 @@ cargo test --locked
 ```
 
 Run `cargo fmt` to apply formatting. On Linux the build needs
-`libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libwayland-dev`.
+`libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libwayland-dev
+libfontconfig-dev libudev-dev pkg-config`.
 
 Code under `#[cfg(windows)]` or `#[cfg(target_os = "macos")]` isn't compiled on Linux, so only CI's
 Windows and macOS Clippy jobs check it. Be extra careful there and keep it minimal.
@@ -96,6 +101,8 @@ Each of these has an ADR with the reasoning. Don't reverse one without writing a
   replaces itself ([0012](docs/adr/0012-launcher-self-update-notify-only.md)).
 - The log lives in memory and is written to disk only on request, with `--log`, or on a crash
   ([0014](docs/adr/0014-on-demand-diagnostics-log.md)).
+- The window is Slint; state lives in Rust and `.slint` files hold layout only. Every control
+  must work from keyboard and gamepad ([0017](docs/adr/0017-slint-replaces-egui.md)).
 - UI look: a terminal skin colored by each campaign's accent, monospace chrome, bracket-text
   icons like `[MOD]`, no simulated CRT effects, native window decorations
   ([0004](docs/adr/0004-rust-rewrite.md), [0008](docs/adr/0008-terminal-skin-escalation.md),
@@ -113,7 +120,7 @@ afterwards: the schema tests catch malformed files.
 
 - Add or update tests in `backend/` for any behavior change there.
 - A new design decision, or a reversal of an old one, gets a new ADR in `docs/adr/` using the next
-  number (currently 0017). Follow the style of the existing ones: the decision, the options
+  number (currently 0018). Follow the style of the existing ones: the decision, the options
   considered, the consequences.
 - If a change affects what players see, update README.md's feature list, and the glossary if it
   adds a term.

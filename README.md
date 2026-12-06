@@ -40,8 +40,8 @@ real labeled controls instead of raw config text, manage your mods and saves, an
   [docs/adr/0016-campaign-uninstall-and-verify.md](docs/adr/0016-campaign-uninstall-and-verify.md)).
   Installs and updates are all or nothing: a failed or interrupted download never leaves a
   half-installed campaign behind, and updating keeps your saves and settings.
-- Tells you when it's out of date, too. The status bar swaps its build readout for a clickable
-  "UPDATE AVAILABLE" the moment a newer launcher release exists - it opens the releases page, never
+- Tells you when it's out of date, too. The sidebar swaps its version number for an
+  "Update" button the moment a newer launcher release exists - it opens the releases page, never
   downloads or replaces itself automatically (see
   [docs/adr/0012-launcher-self-update-notify-only.md](docs/adr/0012-launcher-self-update-notify-only.md)).
 - Every setting, as an actual control. Switches, dropdowns, sliders, key capture, resolution
@@ -64,6 +64,9 @@ real labeled controls instead of raw config text, manage your mods and saves, an
 - Steam, done right. The Launcher page shows the exact Launch Options line for your OS with a
   Copy button, a second line for routing *Fallout 1's* own Steam entry straight into Et Tu, and an
   "Add to Steam" button for Sonora and Nevada, which don't have Steam entries of their own.
+- Works from the couch. Every control can be reached with the keyboard (arrow keys move, Enter
+  picks, Esc backs out, F5 plays) or a gamepad, so it's comfortable on a Steam Deck: the D-pad
+  moves, A selects, B backs out, the bumpers switch pages and Start launches the game.
 - Won't wreck your configs. Only the lines that actually change get rewritten, so your comments
   and formatting survive, and the first save of every session backs up the originals to
   `backup/launcher/`.
@@ -109,11 +112,13 @@ there, which this launcher doesn't automate), but everything else works the same
   with its own cover art. The sidebar badge above it is the quick-switcher between whichever
   campaigns you already have installed.
 - Settings pages: one tab per settings area (Display, Interface, Gameplay, Combat Balance, Audio,
-  and one per installed mod that ships its own settings). Use the search box at the top if you
-  know roughly what you're looking for but not which tab it's on.
-- Mods: your load order, drag-to-reorder, plus the catalog of mods the launcher can fetch and
+  and one per installed mod that ships its own settings). Use the search box in the sidebar if you
+  know roughly what you're looking for but not which tab it's on; it shows how many matches each
+  page has.
+- Mods: your numbered load order with up/down buttons to reorder it, plus the catalog of mods the launcher can fetch and
   install directly.
-- Play: your save picker (with back up, export and delete), and the big Launch button.
+- Play: your save picker (with back up, export and delete). The launch bar along the bottom of
+  every page shows exactly what pressing Play will start.
 
 ## Command-line options
 
@@ -171,4 +176,5 @@ gets a usable settings tab generated from its `.ini` file automatically.
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The window is built with [Slint](https://slint.dev), used under its royalty-free
+license.

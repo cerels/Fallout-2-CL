@@ -42,3 +42,7 @@ reaches feature parity, then we cut over.
 
 ADR 0008 escalates "amber/green CRT accents kept subtle rather than kitschy" above into a
 louder, more colorful, monospace-chrome terminal skin. The rest of this ADR stands.
+
+ADR 0017 replaces egui with Slint for the window. The schema-forms objection to Slint above
+turned out not to hold: the settings pages render as a `for` over a model of setting rows.
+The backend half of this ADR is unchanged.
