@@ -34,7 +34,12 @@ real labeled controls instead of raw config text, manage your mods and saves, an
   saves, kept fully independent. Switch between them with one click on the sidebar badge, and the
   launcher remembers the last one you played. (Olympus 2207 isn't supported yet; see
   [docs/adr/0002-olympus-not-supported.md](docs/adr/0002-olympus-not-supported.md).) Once
-  installed, each campaign (and CE itself) gets a "Check for updates" button on the Campaigns page.
+  installed, each campaign (and CE itself) gets a "Check for updates" button on the Campaigns page,
+  plus "Verify install", which finds missing or damaged files and offers to repair them, and
+  "Uninstall", which keeps your saves so a later reinstall picks them back up (see
+  [docs/adr/0016-campaign-uninstall-and-verify.md](docs/adr/0016-campaign-uninstall-and-verify.md)).
+  Installs and updates are all or nothing: a failed or interrupted download never leaves a
+  half-installed campaign behind, and updating keeps your saves and settings.
 - Tells you when it's out of date, too. The status bar swaps its build readout for a clickable
   "UPDATE AVAILABLE" the moment a newer launcher release exists - it opens the releases page, never
   downloads or replaces itself automatically (see
@@ -46,7 +51,8 @@ real labeled controls instead of raw config text, manage your mods and saves, an
   game.
 - A real save picker. Thumbnails, character name, location, in-game date. Continue your most
   recent save, jump to a specific one, or start at the main menu. No more guessing which `SLOT03`
-  is the right one.
+  is the right one. Back up, export as a .zip, or delete any save from the same page; deleting asks
+  first and keeps a copy in `backup/launcher/saves/`.
 - Mods, managed. Enable, disable and reorder your load order. Mods the launcher knows about (the
   ones `fallout2-ce` itself explicitly supports) show up with one-click Download, and later Update
   or Delete, even before you have them installed. Disabling a mod keeps it on disk (it's commented
@@ -107,7 +113,7 @@ there, which this launcher doesn't automate), but everything else works the same
   know roughly what you're looking for but not which tab it's on.
 - Mods: your load order, drag-to-reorder, plus the catalog of mods the launcher can fetch and
   install directly.
-- Play: your save picker, and the big Launch button.
+- Play: your save picker (with back up, export and delete), and the big Launch button.
 
 ## Command-line options
 

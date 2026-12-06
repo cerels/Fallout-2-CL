@@ -219,22 +219,22 @@ pub fn check_for_update(paths: &Paths, entry: &CatalogEntry) -> Option<String> {
 /// `docs/adr/0006-indeterminate-download-progress.md`.
 pub fn install_catalog_entry(paths: &Paths, entry: &CatalogEntry, on_stage: &dyn Fn(&str)) -> Result<(), String> {
     let resolved = resolve_download(entry)?;
-    let bytes = super::http::get_bytes(&resolved.url, super::http::DOWNLOAD_STALL_TIMEOUT)?;
+    let archive = super::staging::download(paths, &resolved.url, &entry.id)?;
     on_stage("Installing\u{2026}");
 
     if let Some(target) = &entry.extract_to {
         let dest = paths.ci_path(target, None);
         std::fs::create_dir_all(&dest).map_err(|e| e.to_string())?;
         backup_existing_files(paths, &entry.id, &dest, &entry.dat)?;
-        extract_zip_flat(&bytes, &dest, &entry.name)?;
+        extract_zip_flat(archive.open()?, &dest, &entry.name)?;
     } else {
         let mods_dir = paths.ci_path("mods", None);
         std::fs::create_dir_all(&mods_dir).map_err(|e| e.to_string())?;
 
         if entry.raw.is_some() {
-            std::fs::write(mods_dir.join(&entry.dat[0]), &bytes).map_err(|e| e.to_string())?;
+            super::staging::move_file(archive.path(), &mods_dir.join(&entry.dat[0]))?;
         } else {
-            extract_mods_from_zip(&bytes, &mods_dir, &entry.skip, &entry.name)?;
+            extract_mods_from_zip(archive.open()?, &mods_dir, &entry.skip, &entry.name)?;
         }
 
         enable_mod_file(paths, &entry.dat[0]).map_err(|e| e.to_string())?;
@@ -305,24 +305,33 @@ pub fn delete_flat_entry_files(paths: &Paths, entry_id: &str, target: &str, dat:
     touched
 }
 
+/// Every entry's name split into safe path parts (see `archive::safe_entry_parts`), checked
+/// before anything is written so a hostile entry rejects the whole archive up front.
+fn checked_entry_names(zip: &mut zip::ZipArchive<impl io::Read + io::Seek>) -> Result<Vec<Vec<String>>, String> {
+    let mut names = Vec::with_capacity(zip.len());
+    for i in 0..zip.len() {
+        names.push(super::archive::safe_entry_parts(zip.by_index(i).map_err(|e| e.to_string())?.name())?);
+    }
+    Ok(names)
+}
+
 /// Copies every file in a downloaded zip directly under `dest`, preserving each entry's own
 /// relative path - unlike `extract_mods_from_zip`, there's no `mods/`-prefix to strip, because
 /// a flat (`extract_to`) entry's archive is just its content as-is (e.g. HQ music's `.acm`
 /// files sit at the zip's root, meant to land straight in `data/sound/music`).
-fn extract_zip_flat(bytes: &[u8], dest: &Path, entry_name: &str) -> Result<(), String> {
-    let mut zip = zip::ZipArchive::new(io::Cursor::new(bytes)).map_err(|e| e.to_string())?;
+fn extract_zip_flat(archive: impl io::Read + io::Seek, dest: &Path, entry_name: &str) -> Result<(), String> {
+    let mut zip = zip::ZipArchive::new(archive).map_err(|e| e.to_string())?;
+    let names = checked_entry_names(&mut zip)?;
     let mut copied = 0;
-    for i in 0..zip.len() {
+    for (i, parts) in names.into_iter().enumerate() {
         let mut file = zip.by_index(i).map_err(|e| e.to_string())?;
         if file.is_dir() {
             continue;
         }
-        let rel: Vec<String> =
-            file.name().replace('\\', "/").split('/').filter(|p| !p.is_empty()).map(str::to_string).collect();
-        if rel.is_empty() {
+        if parts.is_empty() {
             continue;
         }
-        let out_path = dest.join(rel.join("/"));
+        let out_path = dest.join(parts.join("/"));
         if let Some(parent) = out_path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
@@ -340,16 +349,20 @@ fn extract_zip_flat(bytes: &[u8], dest: &Path, entry_name: &str) -> Result<(), S
 /// `skip` (see `CatalogEntry::skip`); everything else in the archive (e.g. a Windows
 /// `ddraw.dll`) is ignored. Split out from `install_catalog_entry` so
 /// it's testable against an in-memory zip, with no network access needed.
-fn extract_mods_from_zip(bytes: &[u8], mods_dir: &Path, skip: &[String], entry_name: &str) -> Result<(), String> {
-    let mut zip = zip::ZipArchive::new(io::Cursor::new(bytes)).map_err(|e| e.to_string())?;
+fn extract_mods_from_zip(
+    archive: impl io::Read + io::Seek,
+    mods_dir: &Path,
+    skip: &[String],
+    entry_name: &str,
+) -> Result<(), String> {
+    let mut zip = zip::ZipArchive::new(archive).map_err(|e| e.to_string())?;
+    let names = checked_entry_names(&mut zip)?;
     let mut copied = 0;
-    for i in 0..zip.len() {
+    for (i, parts) in names.into_iter().enumerate() {
         let mut file = zip.by_index(i).map_err(|e| e.to_string())?;
         if file.is_dir() {
             continue;
         }
-        let parts: Vec<String> =
-            file.name().replace('\\', "/").split('/').filter(|p| !p.is_empty()).map(str::to_string).collect();
         if parts.is_empty() || parts[0].to_lowercase() != "mods" || parts.len() < 2 {
             continue;
         }
@@ -611,7 +624,7 @@ mod tests {
             writer.finish().unwrap();
         }
 
-        extract_mods_from_zip(&buf, tmp.path(), &[], "NPC Armor").unwrap();
+        extract_mods_from_zip(io::Cursor::new(&buf), tmp.path(), &[], "NPC Armor").unwrap();
         assert_eq!(std::fs::read(tmp.path().join("npc_armor.dat")).unwrap(), b"dat contents");
         assert!(tmp.path().join("npcarmor.ini").is_file());
         assert!(!tmp.path().join("ddraw.dll").exists());
@@ -630,7 +643,7 @@ mod tests {
             writer.finish().unwrap();
         }
 
-        extract_mods_from_zip(&buf, tmp.path(), &[], "Something").unwrap();
+        extract_mods_from_zip(io::Cursor::new(&buf), tmp.path(), &[], "Something").unwrap();
         assert_eq!(std::fs::read(tmp.path().join("sub").join("thing.dat")).unwrap(), b"nested contents");
     }
 
@@ -652,7 +665,7 @@ mod tests {
         }
 
         let skip = vec!["f2_res.dat".to_string(), "sfall-mods.ini".to_string()];
-        extract_mods_from_zip(&buf, tmp.path(), &skip, "Unofficial Patch").unwrap();
+        extract_mods_from_zip(io::Cursor::new(&buf), tmp.path(), &skip, "Unofficial Patch").unwrap();
         assert_eq!(std::fs::read(tmp.path().join("upu.dat")).unwrap(), b"upu");
         assert_eq!(std::fs::read(tmp.path().join("f2_res.dat")).unwrap(), b"CE's own");
         assert!(!tmp.path().join("sfall-mods.ini").exists());
@@ -668,7 +681,7 @@ mod tests {
             writer.finish().unwrap();
         }
         let tmp = tempfile::tempdir().unwrap();
-        assert!(extract_mods_from_zip(&buf, tmp.path(), &[], "Something").is_err());
+        assert!(extract_mods_from_zip(io::Cursor::new(&buf), tmp.path(), &[], "Something").is_err());
     }
 
     #[test]
@@ -682,8 +695,33 @@ mod tests {
             writer.write_all(b"hq audio").unwrap();
             writer.finish().unwrap();
         }
-        extract_zip_flat(&buf, tmp.path(), "HQ Music").unwrap();
+        extract_zip_flat(io::Cursor::new(&buf), tmp.path(), "HQ Music").unwrap();
         assert_eq!(std::fs::read(tmp.path().join("01hub.acm")).unwrap(), b"hq audio");
+    }
+
+    #[test]
+    fn extract_zip_flat_and_mods_reject_a_path_escaping_the_install_folder_and_write_nothing() {
+        let mut buf = Vec::new();
+        {
+            let mut writer = zip::ZipWriter::new(io::Cursor::new(&mut buf));
+            let opts = zip::write::SimpleFileOptions::default();
+            writer.start_file("mods/ok.dat", opts).unwrap();
+            writer.write_all(b"fine").unwrap();
+            writer.start_file("mods/../../escaped.txt", opts).unwrap();
+            writer.write_all(b"evil").unwrap();
+            writer.finish().unwrap();
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let dest = tmp.path().join("a").join("b");
+        std::fs::create_dir_all(&dest).unwrap();
+
+        let err = extract_zip_flat(io::Cursor::new(&buf), &dest, "Something").unwrap_err();
+        assert!(err.contains("outside the install folder"));
+        let err = extract_mods_from_zip(io::Cursor::new(&buf), &dest, &[], "Something").unwrap_err();
+        assert!(err.contains("outside the install folder"));
+        assert!(!tmp.path().join("escaped.txt").exists());
+        assert!(!dest.join("ok.dat").exists());
+        assert!(!dest.join("mods").exists());
     }
 
     #[test]
@@ -695,7 +733,7 @@ mod tests {
             writer.finish().unwrap();
         }
         let tmp = tempfile::tempdir().unwrap();
-        assert!(extract_zip_flat(&buf, tmp.path(), "Something").is_err());
+        assert!(extract_zip_flat(io::Cursor::new(&buf), tmp.path(), "Something").is_err());
     }
 
     #[test]

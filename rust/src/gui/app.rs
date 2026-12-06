@@ -20,7 +20,7 @@ use crate::backend::schema::{Catalog, load_catalog};
 use super::jobs::{JobOutcome, Jobs, fresh_paths};
 use super::pages;
 use super::pages::mods::ModsPage;
-use super::pages::play::PlayPage;
+use super::pages::play::{PlayAction, PlayPage};
 use super::store::Store;
 use super::theme;
 
@@ -31,8 +31,11 @@ pub(crate) enum ConfirmAction {
     InstallCeThenPlay,
     AddCampaignToSteam(&'static Campaign),
     UninstallRpu,
+    UninstallCampaign(&'static Campaign),
+    RepairCampaign(&'static Campaign),
     DeleteMod { dat: String, extra: Vec<String>, catalog_id: Option<String>, extract_to: Option<String> },
     SwitchCampaign(&'static Campaign),
+    DeleteSave(u32),
 }
 
 pub(crate) struct PendingConfirm {
@@ -401,11 +404,14 @@ impl App {
                     let paths = fresh_paths(ce);
                     let result = install_ce(&paths, report).inspect(|()| {
                         crate::backend::shared_settings::seed_new_campaign(&paths, &ce);
+                        pages::campaigns::record_install_manifest(&paths, &ce);
                     });
                     JobOutcome::CeInstall(result)
                 });
             }
             ConfirmAction::AddCampaignToSteam(campaign) => pages::campaigns::add_to_steam_now(self, campaign),
+            ConfirmAction::UninstallCampaign(campaign) => pages::campaigns::uninstall_now(self, ctx, campaign),
+            ConfirmAction::RepairCampaign(campaign) => pages::campaigns::start_install(self, campaign),
             ConfirmAction::UninstallRpu => {
                 delete_rpu(&self.paths);
                 self.needs_reload = true;
@@ -413,6 +419,7 @@ impl App {
             ConfirmAction::DeleteMod { dat, extra, catalog_id, extract_to } => {
                 pages::mods::delete_mod_now(self, &dat, &extra, catalog_id, extract_to);
             }
+            ConfirmAction::DeleteSave(slot) => pages::play::delete_save_now(self, slot),
         }
     }
 
@@ -486,6 +493,8 @@ impl App {
                     self.info_dialog = Some((name.to_string(), "Already up to date.".to_string()));
                 }
             }
+            JobOutcome::CampaignVerify(id, report) => pages::campaigns::on_verify_done(self, id, &report),
+            JobOutcome::CampaignUninstall(id, result) => pages::campaigns::on_uninstall_done(self, id, result),
             JobOutcome::ModInstall(id, result) => self.handle_mod_install(&id, result),
             JobOutcome::ModUpdateCheck(id, version) => self.handle_mod_update_check(id, version),
             JobOutcome::LauncherUpdateCheck(version) => self.launcher_update = version,
@@ -734,11 +743,11 @@ impl App {
     fn draw_current_page(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let Some(entry_key) = self.nav.get(self.current).map(NavEntry::key) else { return };
         match entry_key.as_str() {
-            "play" => {
-                if self.play.show(ui, ctx) {
-                    self.on_play_or_install_clicked(false);
-                }
-            }
+            "play" => match self.play.show(ui, ctx) {
+                PlayAction::None => {}
+                PlayAction::PlayNow => self.on_play_or_install_clicked(false),
+                action => pages::play::handle_save_action(self, action),
+            },
             "campaigns" => pages::campaigns::show(self, ui),
             "rpu" => pages::rpu::show(self, ui),
             "mods" => pages::mods::show(self, ui),

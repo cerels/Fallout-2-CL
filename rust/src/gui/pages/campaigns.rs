@@ -1,14 +1,17 @@
 //! The Campaigns page: install, switch between, and manage every campaign this launcher
 //! knows about (see `GLOSSARY.md`). The sidebar's campaign switcher covers picking an
 //! already-installed one; this page is where you install a new one or fix up something
-//! like Et Tu's Fallout 1 data. Ported from `gui/campaigns_page.py`.
+//! like Et Tu's Fallout 1 data, check an install for missing or damaged files, or remove a
+//! campaign again (see `backend::campaign_files`). Ported from `gui/campaigns_page.py`.
 
 use std::path::{Path, PathBuf};
 
 use eframe::egui;
 
-use crate::backend::campaigns::{CAMPAIGNS, Campaign};
+use crate::backend::campaign_files::{self, Problem, UninstallResult, VerifyReport};
+use crate::backend::campaigns::{CAMPAIGNS, Campaign, by_id, installed_campaigns};
 use crate::backend::launch_option::steam_launch_option;
+use crate::backend::log;
 use crate::backend::paths::Paths;
 use crate::backend::steam_shortcuts::add_campaign_to_steam;
 use crate::backend::{ce_install, ettu_install, nevada_install, sonora_install};
@@ -112,7 +115,8 @@ fn status_text(app: &App, campaign: &Campaign, is_installed: bool) -> String {
     status
 }
 
-/// Switch / Install / Check-for-updates, or the running job's status in place of the latter.
+/// Switch / Install / Check-for-updates / Verify / Uninstall, or the running job's status in
+/// place of all but Switch.
 fn action_buttons(app: &mut App, ui: &mut egui::Ui, campaign: &'static Campaign, is_installed: bool) {
     let is_active = campaign.id == app.campaign.id;
     if is_installed && !is_active && ui.button("Switch to this campaign").clicked() {
@@ -129,6 +133,16 @@ fn action_buttons(app: &mut App, ui: &mut egui::Ui, campaign: &'static Campaign,
         if ui.button(action_text).clicked() {
             start_check_or_update(app, campaign);
         }
+        // Et Tu's Fallout 1 extraction writes into its folder: don't verify or delete under it.
+        let extracting = campaign.id == "ettu" && app.campaigns_busy.contains_key("ettu-f1");
+        ui.add_enabled_ui(!extracting, |ui| {
+            if ui.button("Verify install").on_hover_text("Look for missing or damaged files").clicked() {
+                start_verify(app, campaign);
+            }
+            if ui.button("Uninstall\u{2026}").clicked() {
+                request_uninstall(app, campaign);
+            }
+        });
     } else if ui.button("Install").clicked() {
         start_install(app, campaign);
     }
@@ -221,7 +235,7 @@ pub(crate) fn cover_thumbnail(ui: &mut egui::Ui, campaign: &Campaign) {
     ui.add_space(12.0);
 }
 
-fn start_install(app: &mut App, campaign: &'static Campaign) {
+pub(crate) fn start_install(app: &mut App, campaign: &'static Campaign) {
     app.campaigns_busy.insert(campaign.id, "Installing\u{2026}".to_string());
     app.job_stages.insert(campaign.id.to_string(), "Downloading\u{2026}".to_string());
     let target = *campaign;
@@ -230,6 +244,7 @@ fn start_install(app: &mut App, campaign: &'static Campaign) {
         let paths = crate::gui::jobs::fresh_paths(target);
         let result = installer(&paths, report).inspect(|()| {
             crate::backend::shared_settings::seed_new_campaign(&paths, &target);
+            record_install_manifest(&paths, &target);
         });
         JobOutcome::CampaignInstall(target.id, result)
     });
@@ -312,12 +327,18 @@ fn start_fallout1_extract(app: &mut App) {
     }
     app.fallout1_path_error = None;
     let master_dat = PathBuf::from(app.fallout1_path.trim());
-    let target = *crate::backend::campaigns::by_id("ettu").expect("\"ettu\" is a registered campaign");
+    let target = *by_id("ettu").expect("\"ettu\" is a registered campaign");
     app.campaigns_busy.insert("ettu-f1", "Extracting\u{2026}".to_string());
     app.job_stages.insert("ettu-f1".to_string(), "Extracting\u{2026}".to_string());
     app.jobs.spawn("ettu-f1", move |_report| {
         let paths = crate::gui::jobs::fresh_paths(target);
-        JobOutcome::Fallout1Extract(ettu_install::extract_fallout1_data(&paths, &master_dat))
+        let result = ettu_install::extract_fallout1_data(&paths, &master_dat);
+        if result.is_ok()
+            && let Err(e) = campaign_files::refresh_manifest_sizes(&paths, &target)
+        {
+            log::warning(format_args!("couldn't update Et Tu's file list after extracting: {e}"));
+        }
+        JobOutcome::Fallout1Extract(result)
     });
 }
 
@@ -330,5 +351,160 @@ pub(crate) fn add_to_steam_now(app: &mut App, campaign: &'static Campaign) {
             ));
         }
         Err(e) => app.error_dialog = Some(("Couldn't add to Steam".to_string(), crate::gui::errors::friendly(&e))),
+    }
+}
+
+/// Record which files an install just put down, for "Verify install" later. A failure here
+/// only costs verify its manifest checks, so it's logged rather than failing the install.
+pub(crate) fn record_install_manifest(paths: &Paths, campaign: &Campaign) {
+    if let Err(e) = campaign_files::record_manifest(paths, campaign) {
+        log::warning(format_args!("couldn't record {}'s file list: {e}", campaign.name));
+    }
+}
+
+fn start_verify(app: &mut App, campaign: &'static Campaign) {
+    app.campaigns_busy.insert(campaign.id, "Verifying\u{2026}".to_string());
+    app.job_stages.insert(campaign.id.to_string(), "Verifying\u{2026}".to_string());
+    let target = *campaign;
+    app.jobs.spawn(campaign.id, move |_report| {
+        let paths = crate::gui::jobs::fresh_paths(target);
+        JobOutcome::CampaignVerify(target.id, campaign_files::verify(&paths, &target))
+    });
+}
+
+/// At most this many problems are listed in a dialog; the rest are summed up as "and N more".
+const MAX_LISTED_PROBLEMS: usize = 8;
+
+fn problem_list(problems: &[&Problem]) -> String {
+    let mut lines: Vec<String> =
+        problems.iter().take(MAX_LISTED_PROBLEMS).map(|p| format!("\u{2022} {}", p.describe())).collect();
+    if problems.len() > MAX_LISTED_PROBLEMS {
+        lines.push(format!("\u{2022} \u{2026}and {} more", problems.len() - MAX_LISTED_PROBLEMS));
+    }
+    lines.join("\n")
+}
+
+pub(crate) fn on_verify_done(app: &mut App, id: &'static str, report: &VerifyReport) {
+    app.campaigns_busy.remove(id);
+    app.job_stages.remove(id);
+    let Some(campaign) = by_id(id) else { return };
+    log::info(format_args!("verify {id}: {} problem(s) in {} file(s)", report.problems.len(), report.files_checked));
+
+    if report.problems.is_empty() {
+        let mut message = format!("No missing or damaged files found ({} checked).", report.files_checked);
+        if !report.had_manifest {
+            message.push_str(
+                " This install predates the launcher's file list, so only the engine and game archives \
+                 were checked. Reinstalling or updating it once enables the full check.",
+            );
+        }
+        app.info_dialog = Some((format!("{}: install looks good", campaign.name), message));
+        return;
+    }
+
+    let fixable: Vec<&Problem> = report.problems.iter().filter(|p| p.repairable).collect();
+    let unfixable: Vec<&Problem> = report.problems.iter().filter(|p| !p.repairable).collect();
+    let own_game_note = "These are your own Fallout 2 game files, which this launcher can't download. \
+                         Use Steam's or GOG's \"Verify integrity of game files\" to restore them.";
+
+    if !report.any_repairable() {
+        app.error_dialog = Some((
+            format!("{}: problems found", campaign.name),
+            format!("{}\n\n{own_game_note}", problem_list(&unfixable)),
+        ));
+        return;
+    }
+
+    let settings_note = if campaign.subdir.is_empty() {
+        "Your game files, saves and settings aren't touched."
+    } else {
+        "Your saves are kept, but this campaign's settings may go back to their defaults."
+    };
+    let cant_fix = if unfixable.is_empty() {
+        String::new()
+    } else {
+        format!("\n\nRepair can't fix these:\n{}\n{own_game_note}", problem_list(&unfixable))
+    };
+    let message = format!(
+        "{}\n\nRepair downloads {} again and rewrites its files. {settings_note}{cant_fix}",
+        problem_list(&fixable),
+        campaign.name
+    );
+    app.pending_confirm = Some(PendingConfirm {
+        title: format!("Repair {}?", campaign.name),
+        message,
+        action: ConfirmAction::RepairCampaign(campaign),
+    });
+}
+
+fn request_uninstall(app: &mut App, campaign: &'static Campaign) {
+    let message = if campaign.subdir.is_empty() {
+        "Remove the Community Edition engine (fallout2-ce and ce.dat) from your Fallout 2 folder? \
+         Your Fallout 2 game files, saves, Restoration Project and mods stay where they are. You'll \
+         need to install CE again before you can play Fallout 2 from this launcher."
+            .to_string()
+    } else {
+        let folder = campaign.root(&app.paths).display().to_string();
+        match campaign_files::save_slot_count(&app.paths, campaign) {
+            0 => format!(
+                "Delete {} and everything in {folder}, including its settings and mods? It has no \
+                 saves. This can't be undone.",
+                campaign.name
+            ),
+            saves => format!(
+                "Delete {} from {folder}, including its settings and mods? Your {saves} save(s) in \
+                 data/SAVEGAME are kept, so reinstalling later picks them back up. To get rid of \
+                 them too, delete that folder yourself afterwards. This can't be undone.",
+                campaign.name
+            ),
+        }
+    };
+    app.pending_confirm = Some(PendingConfirm {
+        title: format!("Uninstall {}", campaign.name),
+        message,
+        action: ConfirmAction::UninstallCampaign(campaign),
+    });
+}
+
+/// Runs once the player confirms: moves off the campaign first if it's the active one (so
+/// no autosave writes its settings back into a folder being deleted), then deletes in the
+/// background.
+pub(crate) fn uninstall_now(app: &mut App, ctx: &egui::Context, campaign: &'static Campaign) {
+    if app.campaign.id == campaign.id {
+        let fallback = installed_campaigns(&app.paths)
+            .into_iter()
+            .find(|c| c.id != campaign.id)
+            .or_else(|| by_id(crate::backend::campaigns::DEFAULT_ID).filter(|c| c.id != campaign.id));
+        if let Some(other) = fallback {
+            app.switch_campaign(ctx, other);
+        }
+    }
+    app.campaigns_pending_update.remove(campaign.id);
+    app.campaigns_busy.insert(campaign.id, "Uninstalling\u{2026}".to_string());
+    app.job_stages.insert(campaign.id.to_string(), "Uninstalling\u{2026}".to_string());
+    let target = *campaign;
+    app.jobs.spawn(campaign.id, move |_report| {
+        let paths = crate::gui::jobs::fresh_paths(target);
+        JobOutcome::CampaignUninstall(target.id, campaign_files::uninstall(&paths, &target))
+    });
+}
+
+pub(crate) fn on_uninstall_done(app: &mut App, id: &'static str, result: Result<UninstallResult, String>) {
+    app.campaigns_busy.remove(id);
+    app.job_stages.remove(id);
+    app.needs_reload = true;
+    let name = by_id(id).map_or(id, |c| c.name);
+    match result {
+        Ok(UninstallResult { kept_saves: Some(saves) }) => {
+            app.info_dialog =
+                Some((format!("{name} uninstalled"), format!("Your saves are still in {}.", saves.display())));
+        }
+        Ok(UninstallResult { kept_saves: None }) => {
+            app.info_dialog = Some((format!("{name} uninstalled"), format!("{name} has been removed.")));
+        }
+        Err(e) => {
+            app.error_dialog =
+                Some(("Uninstall failed".to_string(), format!("{name}: {}", crate::gui::errors::friendly(&e))));
+        }
     }
 }
