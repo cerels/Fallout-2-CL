@@ -74,4 +74,4 @@ jobs:
       # its end-to-end test can only run here.
       - name: Test CE install (macOS)
         if: runner.os == 'macOS'
-        run: cargo test --locked -- ce_install paths::
+        run: "cargo test --locked -- ce_install paths::"
