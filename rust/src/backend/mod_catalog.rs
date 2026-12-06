@@ -18,6 +18,9 @@ pub struct CatalogEntry {
     pub dat: Vec<String>,
     pub github: Option<String>,
     pub asset: String,
+    /// A pattern (same syntax as `asset`) for release assets to pass over even though they
+    /// match `asset` - e.g. Unofficial Patch's `upu_v34_translations.zip` next to `upu_v34.zip`.
+    pub asset_exclude: Option<String>,
     pub raw: Option<String>,
     pub ini: Option<String>,
     /// Campaign ids whose Mods page offers this as a download (default: `["ce"]`).
@@ -29,6 +32,11 @@ pub struct CatalogEntry {
     /// `data/sound/music`) - so install/delete skip `mods_order.txt` entirely, and `dat`'s
     /// files may collide by name with ones already there (see `backup_existing_files`).
     pub extract_to: Option<String>,
+    /// File names under the zip's `mods/` that are never copied, matched case-insensitively.
+    /// For a release that also bundles other mods' files: Unofficial Patch ships its own
+    /// older `f2_res.dat` (which would overwrite CE's) and a stock `sfall-mods.ini` (which would
+    /// overwrite the player's highlight settings).
+    pub skip: Vec<String>,
 }
 
 impl CatalogEntry {
@@ -73,6 +81,7 @@ fn parse_catalog_entry(e: &toml::Value) -> Option<CatalogEntry> {
         dat,
         github: e.get("github").and_then(|v| v.as_str()).map(str::to_string),
         asset: e.get("asset").and_then(|v| v.as_str()).unwrap_or("*.zip").to_string(),
+        asset_exclude: e.get("asset_exclude").and_then(|v| v.as_str()).map(str::to_string),
         raw: e.get("raw").and_then(|v| v.as_str()).map(str::to_string),
         ini: e.get("ini").and_then(|v| v.as_str()).map(str::to_string),
         campaigns: e.get("campaigns").and_then(|v| v.as_array()).map_or_else(
@@ -80,6 +89,10 @@ fn parse_catalog_entry(e: &toml::Value) -> Option<CatalogEntry> {
             |a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect(),
         ),
         extract_to: e.get("extract_to").and_then(|v| v.as_str()).map(str::to_string),
+        skip: e
+            .get("skip")
+            .and_then(|v| v.as_array())
+            .map_or_default(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()),
     })
 }
 
@@ -123,24 +136,28 @@ pub fn resolve_download(entry: &CatalogEntry) -> Result<ResolvedDownload, String
         entry.github.as_deref().ok_or_else(|| format!("{}: catalog entry has neither github nor raw", entry.name))?;
     let api_url = format!("https://api.github.com/repos/{github}/releases/latest");
     let body = super::http::get_json(&api_url, std::time::Duration::from_secs(20))?;
-    pick_release_asset(&body, &entry.asset, &entry.name)
+    pick_release_asset(&body, &entry.asset, entry.asset_exclude.as_deref(), &entry.name)
 }
 
 /// Pick the first release asset matching `asset_pattern` (an fnmatch-style pattern, usually
-/// `"*.zip"`) out of a GitHub "latest release" API response. Split out from
+/// `"*.zip"`) and not matching `exclude_pattern` out of a GitHub "latest release" API response. Split out from
 /// `resolve_download` so it can be tested against a canned JSON response, with no network
 /// access needed.
 fn pick_release_asset(
     body: &serde_json::Value,
     asset_pattern: &str,
+    exclude_pattern: Option<&str>,
     entry_name: &str,
 ) -> Result<ResolvedDownload, String> {
     let version = body.get("tag_name").and_then(|v| v.as_str()).map(str::to_string);
     let pattern = asset_pattern.to_lowercase();
+    let exclude = exclude_pattern.map(str::to_lowercase);
     let assets = body.get("assets").and_then(|v| v.as_array()).cloned().unwrap_or_default();
     for asset in &assets {
         let name = asset.get("name").and_then(|v| v.as_str()).unwrap_or("");
-        if fnmatch_simple(&pattern, &name.to_lowercase()) {
+        let lower = name.to_lowercase();
+        let excluded = exclude.as_deref().is_some_and(|ex| fnmatch_simple(ex, &lower));
+        if !excluded && fnmatch_simple(&pattern, &lower) {
             let url = asset.get("browser_download_url").and_then(|v| v.as_str()).unwrap_or("").to_string();
             return Ok(ResolvedDownload { url, filename: name.to_string(), version });
         }
@@ -217,7 +234,7 @@ pub fn install_catalog_entry(paths: &Paths, entry: &CatalogEntry, on_stage: &dyn
         if entry.raw.is_some() {
             std::fs::write(mods_dir.join(&entry.dat[0]), &bytes).map_err(|e| e.to_string())?;
         } else {
-            extract_mods_from_zip(&bytes, &mods_dir, &entry.name)?;
+            extract_mods_from_zip(&bytes, &mods_dir, &entry.skip, &entry.name)?;
         }
 
         enable_mod_file(paths, &entry.dat[0]).map_err(|e| e.to_string())?;
@@ -319,10 +336,11 @@ fn extract_zip_flat(bytes: &[u8], dest: &Path, entry_name: &str) -> Result<(), S
     Ok(())
 }
 
-/// Copies a downloaded zip's `mods/` contents into `mods_dir` as-is; everything else in the
-/// archive (e.g. a Windows `ddraw.dll`) is ignored. Split out from `install_catalog_entry` so
+/// Copies a downloaded zip's `mods/` contents into `mods_dir` as-is, except any file named in
+/// `skip` (see `CatalogEntry::skip`); everything else in the archive (e.g. a Windows
+/// `ddraw.dll`) is ignored. Split out from `install_catalog_entry` so
 /// it's testable against an in-memory zip, with no network access needed.
-fn extract_mods_from_zip(bytes: &[u8], mods_dir: &Path, entry_name: &str) -> Result<(), String> {
+fn extract_mods_from_zip(bytes: &[u8], mods_dir: &Path, skip: &[String], entry_name: &str) -> Result<(), String> {
     let mut zip = zip::ZipArchive::new(io::Cursor::new(bytes)).map_err(|e| e.to_string())?;
     let mut copied = 0;
     for i in 0..zip.len() {
@@ -335,7 +353,11 @@ fn extract_mods_from_zip(bytes: &[u8], mods_dir: &Path, entry_name: &str) -> Res
         if parts.is_empty() || parts[0].to_lowercase() != "mods" || parts.len() < 2 {
             continue;
         }
-        let dest = mods_dir.join(parts[1..].join("/"));
+        let rel = parts[1..].join("/");
+        if skip.iter().any(|s| s.eq_ignore_ascii_case(&rel)) {
+            continue;
+        }
+        let dest = mods_dir.join(rel);
         if let Some(parent) = dest.parent() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
@@ -433,6 +455,15 @@ mod tests {
         assert!(hq_music.offered_for("ettu"));
         assert!(!hq_music.offered_for("ce"));
         assert_eq!(hq_music.dat.len(), 31);
+        // Unofficial Patch: picks upu_vNN.zip over the translations zip, and never copies the
+        // other mods' files its release bundles.
+        let upu = entries.iter().find(|e| e.id == "unofficial-patch").expect("unofficial-patch entry");
+        assert_eq!(upu.dat, vec!["upu.dat".to_string()]);
+        assert_eq!(upu.asset, "upu_v*.zip");
+        assert_eq!(upu.asset_exclude.as_deref(), Some("*translations*"));
+        assert!(upu.skip.iter().any(|s| s == "f2_res.dat"));
+        assert!(upu.skip.iter().any(|s| s == "sfall-mods.ini"));
+        assert!(!upu.offered_for("ettu"));
     }
 
     #[test]
@@ -491,10 +522,12 @@ mod tests {
             dat: vec!["x.dat".into()],
             github: None,
             asset: "*.zip".into(),
+            asset_exclude: None,
             raw: None,
             ini: None,
             campaigns: vec!["ce".into()],
             extract_to: None,
+            skip: Vec::new(),
         };
         let err = resolve_download(&entry).unwrap_err();
         assert!(err.contains("neither github nor raw"));
@@ -510,10 +543,12 @@ mod tests {
             dat: vec!["f2_res.dat".into()],
             github: None,
             asset: "*.zip".into(),
+            asset_exclude: None,
             raw: Some("https://example.com/f2_res.dat".into()),
             ini: None,
             campaigns: vec!["ce".into()],
             extract_to: None,
+            skip: Vec::new(),
         };
         let resolved = resolve_download(&entry).unwrap();
         assert_eq!(resolved.url, "https://example.com/f2_res.dat");
@@ -530,15 +565,34 @@ mod tests {
                 {"name": "NPC-Armor-v1.2.0.zip", "browser_download_url": "https://x/npc-armor.zip"},
             ]
         });
-        let resolved = pick_release_asset(&body, "*.zip", "NPC Armor").unwrap();
+        let resolved = pick_release_asset(&body, "*.zip", None, "NPC Armor").unwrap();
         assert_eq!(resolved.version, Some("v1.2.0".to_string()));
         assert_eq!(resolved.url, "https://x/npc-armor.zip");
     }
 
     #[test]
+    fn pick_release_asset_passes_over_excluded_assets() {
+        // The real Unofficial Patch v34 release, in the order GitHub's release page lists it:
+        // "upu_v*.zip" alone would also match the translations zip, and the API's asset order
+        // isn't guaranteed, so the catalog excludes it explicitly.
+        let body = serde_json::json!({
+            "tag_name": "v34",
+            "assets": [
+                {"name": "upu_v34.exe", "browser_download_url": "https://x/upu_v34.exe"},
+                {"name": "upu_v34_translations.zip", "browser_download_url": "https://x/upu_v34_translations.zip"},
+                {"name": "upu_v34.zip.torrent", "browser_download_url": "https://x/upu_v34.zip.torrent"},
+                {"name": "upu_v34.zip", "browser_download_url": "https://x/upu_v34.zip"},
+            ]
+        });
+        let resolved = pick_release_asset(&body, "upu_v*.zip", Some("*translations*"), "Unofficial Patch").unwrap();
+        assert_eq!(resolved.url, "https://x/upu_v34.zip");
+        assert_eq!(resolved.version, Some("v34".to_string()));
+    }
+
+    #[test]
     fn pick_release_asset_errors_when_nothing_matches() {
         let body = serde_json::json!({ "tag_name": "v1.0.0", "assets": [] });
-        assert!(pick_release_asset(&body, "*.zip", "NPC Armor").is_err());
+        assert!(pick_release_asset(&body, "*.zip", None, "NPC Armor").is_err());
     }
 
     #[test]
@@ -557,7 +611,7 @@ mod tests {
             writer.finish().unwrap();
         }
 
-        extract_mods_from_zip(&buf, tmp.path(), "NPC Armor").unwrap();
+        extract_mods_from_zip(&buf, tmp.path(), &[], "NPC Armor").unwrap();
         assert_eq!(std::fs::read(tmp.path().join("npc_armor.dat")).unwrap(), b"dat contents");
         assert!(tmp.path().join("npcarmor.ini").is_file());
         assert!(!tmp.path().join("ddraw.dll").exists());
@@ -576,8 +630,32 @@ mod tests {
             writer.finish().unwrap();
         }
 
-        extract_mods_from_zip(&buf, tmp.path(), "Something").unwrap();
+        extract_mods_from_zip(&buf, tmp.path(), &[], "Something").unwrap();
         assert_eq!(std::fs::read(tmp.path().join("sub").join("thing.dat")).unwrap(), b"nested contents");
+    }
+
+    #[test]
+    fn extract_mods_from_zip_never_copies_skipped_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join("f2_res.dat"), b"CE's own").unwrap();
+        let mut buf = Vec::new();
+        {
+            let mut writer = zip::ZipWriter::new(io::Cursor::new(&mut buf));
+            let opts = zip::write::SimpleFileOptions::default();
+            writer.start_file("mods/upu.dat", opts).unwrap();
+            writer.write_all(b"upu").unwrap();
+            writer.start_file("mods/F2_RES.DAT", opts).unwrap();
+            writer.write_all(b"older bundled copy").unwrap();
+            writer.start_file("mods/sfall-mods.ini", opts).unwrap();
+            writer.write_all(b"stock").unwrap();
+            writer.finish().unwrap();
+        }
+
+        let skip = vec!["f2_res.dat".to_string(), "sfall-mods.ini".to_string()];
+        extract_mods_from_zip(&buf, tmp.path(), &skip, "Unofficial Patch").unwrap();
+        assert_eq!(std::fs::read(tmp.path().join("upu.dat")).unwrap(), b"upu");
+        assert_eq!(std::fs::read(tmp.path().join("f2_res.dat")).unwrap(), b"CE's own");
+        assert!(!tmp.path().join("sfall-mods.ini").exists());
     }
 
     #[test]
@@ -590,7 +668,7 @@ mod tests {
             writer.finish().unwrap();
         }
         let tmp = tempfile::tempdir().unwrap();
-        assert!(extract_mods_from_zip(&buf, tmp.path(), "Something").is_err());
+        assert!(extract_mods_from_zip(&buf, tmp.path(), &[], "Something").is_err());
     }
 
     #[test]
@@ -687,10 +765,12 @@ mod tests {
             dat: vec!["01hub.acm".into()],
             github: Some("BGforgeNet/Fallout2-HQ-music".into()),
             asset: "*hq*.zip".into(),
+            asset_exclude: None,
             raw: None,
             ini: None,
             campaigns: vec!["ettu".into()],
             extract_to: Some("data/sound/music".into()),
+            skip: Vec::new(),
         };
         // The same filename already exists (Et Tu's own stock track) - must not read as
         // "HQ music is installed" on its own.
