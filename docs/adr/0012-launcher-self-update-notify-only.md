@@ -1,6 +1,6 @@
 # Launcher self-update: notify-and-link, not a self-replacing binary
 
-The launcher now checks `cerels/Fallout-2-CL`'s latest GitHub release against its own
+The launcher now checks `cerels/fallout2-ce-launcher`'s latest GitHub release against its own
 `CARGO_PKG_VERSION` (see `backend/self_update.rs`) and, when they differ, swaps the status bar's
 `BUILD {version}` readout for a clickable `UPDATE AVAILABLE (vX)` that opens the releases page in
 the browser (`gui::open::open`, already used for "Open source" buttons elsewhere) - the same shape
