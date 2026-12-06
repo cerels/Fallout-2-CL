@@ -2,14 +2,17 @@
 #
 # Scope: only the "regular" mods fallout2-ce's own README lists as explicitly
 # supported (https://github.com/fallout2-ce/fallout2-ce) and that install as a
-# flat drop-in under mods/ — no total conversions (Restoration Project, Fallout
+# flat drop-in under mods/, plus the Unofficial Patch (the bug-fix base the
+# README's "Full Support" Restoration Project is built on) — no total conversions (Restoration Project, Fallout
 # et Tu, Sonora, ...), those need their own installer and are out of scope here.
 #
 # `github = "owner/repo"` resolves to that repo's latest release at runtime and
 # picks the first asset matching `asset` (an fnmatch pattern, default "*.zip").
 # `raw = "<url>"` instead fetches that single file directly, no release lookup.
+# `asset_exclude` (same pattern syntax) passes over assets that also match `asset`.
 # Either way the downloaded zip's "mods/" contents are copied into mods/ as-is
-# (everything else in the archive, e.g. a Windows ddraw.dll, is ignored).
+# (everything else in the archive, e.g. a Windows ddraw.dll, is ignored), except
+# the file names listed in `skip` - for a release that bundles other mods' files.
 #
 # `dat` lists the file(s) in mods/ that mean this entry is already installed.
 # `ini` is its settings file, if any — removed together with `dat` on Delete.
@@ -27,6 +30,24 @@
 # fallout2.cfg already points music_path1 at data/sound/music/ — Vanilla/CE's
 # default (sound/music/, no data/ prefix) doesn't match, so this would land in
 # the wrong place there until that's handled per-campaign too.
+
+# Its release also has upu_vNN_translations.zip and a Windows .exe installer. Its
+# zip bundles sfall's own older f2_res.dat (CE needs its own, the f2-res entry
+# below), a stock sfall-mods.ini (would reset the player's highlight settings)
+# and sfall ammo-formula INIs CE doesn't read, so none of those are copied.
+# Checked against v34 (2025-10-18): upu_v34.zip, sha256
+# e11369a3622b1c294a3aa24503e3c3a06fa1af17e407b7769981f4b22402f6c5.
+[[entry]]
+id = "unofficial-patch"
+name = "Unofficial Patch"
+description = "Hundreds of fixes for bugs, broken quests and dialogue in the original game."
+homepage = "https://github.com/BGforgeNet/Fallout2_Unofficial_Patch"
+github = "BGforgeNet/Fallout2_Unofficial_Patch"
+asset = "upu_v*.zip"
+asset_exclude = "*translations*"
+dat = ["upu.dat"]
+ini = "upu.ini"
+skip = ["f2_res.dat", "sfall-mods.ini", "AmmoGlovz.ini", "AmmoYAAM.ini"]
 
 [[entry]]
 id = "npc-armor"

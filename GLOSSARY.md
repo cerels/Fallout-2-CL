@@ -11,6 +11,10 @@ _Avoid_: Mod (for Et Tu/Sonora/Nevada — they're whole separate games, not drop
 **Campaign root**:
 The self-contained directory holding one campaign's engine binary, data archives, `mods/` folder and config files. For Vanilla/CE it's the launcher's own game folder (`GAME_DIR`); for Et Tu/Sonora/Nevada it's a dedicated subfolder underneath that same folder (e.g. `Fallout1in2/`, `Sonora/`, `Nevada/`), self-contained enough to coexist without colliding with the vanilla files sitting beside it.
 
+**Install manifest**:
+The list of files (and their sizes) a campaign's installer put down, saved as `.f2launcher-files.json` in the campaign root. "Verify install" checks a campaign against it; saves, `mods/`, settings and logs are never in it. For Vanilla/CE it lists only the CE engine files, never the player's own Fallout 2 game (see `docs/adr/0016-campaign-uninstall-and-verify.md`).
+_Avoid_: Companion manifest (`mods/.f2launcher-rpu.json`, which is RPU's own record of its bundled companions).
+
 **RPU** (Restoration Project Updated):
 A content overlay for the Vanilla/CE campaign — restored cut content and fixes for the same underlying game, not a different game. Lives inside the CE campaign's own menu on its own always-visible tab (install prompt shown even before it's installed), hidden entirely outside the CE campaign. Nothing belonging to RPU — its own core files, its optional extras, or its bundled companions — ever appears on the regular Mods list.
 _Avoid_: Total conversion, Campaign (RPU is neither — it's a variant of the CE campaign).

@@ -6,6 +6,7 @@
 
 use std::sync::mpsc::{Receiver, Sender, channel};
 
+use crate::backend::campaign_files::{UninstallResult, VerifyReport};
 use crate::backend::campaigns::{Campaign, activate};
 use crate::backend::log;
 use crate::backend::paths::{Paths, SharedPaths};
@@ -32,6 +33,8 @@ pub enum JobOutcome {
     CeInstall(Result<(), String>),
     CampaignInstall(&'static str, Result<(), String>),
     CampaignUpdateCheck(&'static str, Option<String>),
+    CampaignVerify(&'static str, VerifyReport),
+    CampaignUninstall(&'static str, Result<UninstallResult, String>),
     Fallout1Extract(Result<(), String>),
     RpuInstall(Result<(), String>),
     RpuUpdateCheck(Option<String>),
@@ -47,6 +50,7 @@ impl JobOutcome {
         match self {
             JobOutcome::CeInstall(Err(e))
             | JobOutcome::CampaignInstall(_, Err(e))
+            | JobOutcome::CampaignUninstall(_, Err(e))
             | JobOutcome::Fallout1Extract(Err(e))
             | JobOutcome::RpuInstall(Err(e))
             | JobOutcome::ModInstall(_, Err(e)) => Some(e),
