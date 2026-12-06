@@ -16,9 +16,11 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use super::archive::safe_entry_parts;
 use super::campaigns::{Campaign, by_id};
 use super::http::has_zip_extension;
 use super::paths::Paths;
+use super::staging;
 
 const SONORA_REPO: &str = "NovaRain/Fallout-Sonora-English";
 const CAMPAIGN_ID: &str = "sonora";
@@ -112,18 +114,21 @@ pub fn check_for_update(paths: &Paths) -> Option<String> {
     }
 }
 
-fn extract_sonora_release(archive_bytes: &[u8], paths: &Paths, root: &Path) -> Result<(), String> {
-    let mut zip = zip::ZipArchive::new(io::Cursor::new(archive_bytes)).map_err(|e| e.to_string())?;
+fn extract_sonora_release(archive: impl io::Read + io::Seek, paths: &Paths, root: &Path) -> Result<(), String> {
+    let mut zip = zip::ZipArchive::new(archive).map_err(|e| e.to_string())?;
 
+    // Check every entry's name before writing anything, so a hostile one rejects the archive
+    // up front instead of after half of it has been extracted.
+    let mut names = Vec::with_capacity(zip.len());
     let mut top_level = std::collections::HashSet::new();
     for i in 0..zip.len() {
-        let name = zip.by_index(i).map_err(|e| e.to_string())?.name().to_string();
-        if let Some(first) = name.split('/').next()
-            && !first.is_empty()
-            && !SKIP_TOP_DIRS.contains(&first)
+        let parts = safe_entry_parts(zip.by_index(i).map_err(|e| e.to_string())?.name())?;
+        if let Some(first) = parts.first()
+            && !SKIP_TOP_DIRS.contains(&first.as_str())
         {
-            top_level.insert(first.to_string());
+            top_level.insert(first.clone());
         }
+        names.push(parts);
     }
     if top_level.len() != 1 {
         let mut found: Vec<&String> = top_level.iter().collect();
@@ -133,17 +138,16 @@ fn extract_sonora_release(archive_bytes: &[u8], paths: &Paths, root: &Path) -> R
              {SKIP_TOP_DIRS:?}, found {found:?}) - update sonora_install.rs's assumptions."
         ));
     }
-    let prefix = format!("{}/", top_level.iter().next().unwrap());
+    let top = top_level.into_iter().next().unwrap();
 
     let mut copied = 0;
-    for i in 0..zip.len() {
+    for (i, entry_parts) in names.iter().enumerate() {
         let mut file = zip.by_index(i).map_err(|e| e.to_string())?;
-        if file.is_dir() || !file.name().starts_with(&prefix) {
+        if file.is_dir() || entry_parts.len() < 2 || entry_parts[0] != top {
             continue;
         }
-        let rel = file.name()[prefix.len()..].to_string();
-        let parts: Vec<String> = rel.split('/').map(str::to_string).collect();
-        if should_skip(&parts) {
+        let parts = &entry_parts[1..];
+        if should_skip(parts) {
             continue;
         }
         let dest = paths.ci_path(&parts.join("/"), Some(root));
@@ -160,23 +164,27 @@ fn extract_sonora_release(archive_bytes: &[u8], paths: &Paths, root: &Path) -> R
     Ok(())
 }
 
-/// Download Sonora's release and extract it into its own campaign root (skipping the
-/// classic Windows-only engine bits), then fetch a native fallout2-ce engine binary the
-/// same way as every other campaign.
+/// Download Sonora's release and extract it into a staging folder (skipping the classic
+/// Windows-only engine bits), fetch a native fallout2-ce engine binary into that same folder
+/// the same way as every other campaign, and only then move it all into Sonora's campaign
+/// root - see `staging`. A failure at any step leaves the existing install untouched.
 pub fn install_sonora(paths: &Paths, on_stage: &dyn Fn(&str)) -> Result<(), String> {
     let root = sonora_root(paths);
     let (url, _filename, version) = resolve_sonora_download()?;
-    let bytes = super::http::get_bytes(&url, super::http::DOWNLOAD_STALL_TIMEOUT)?;
+    let archive = staging::download(paths, &url, CAMPAIGN_ID)?;
     on_stage("Installing\u{2026}");
 
-    extract_sonora_release(&bytes, paths, &root)?;
+    let staged = staging::new_staging_dir(paths, CAMPAIGN_ID)?;
+    extract_sonora_release(archive.open()?, paths, staged.path())?;
+    drop(archive); // free the disk space before the engine download
 
     if cfg!(any(target_os = "linux", target_os = "windows")) {
-        let _guard = paths.override_campaign_root(root.clone());
+        let _guard = paths.override_campaign_root(staged.path().to_path_buf());
         super::ce_install::install_ce(paths, on_stage)?;
     }
     // macOS: not automated yet, same as CE's own install.
 
+    staging::commit(paths, staged.path(), &root)?;
     let mut state = BTreeMap::new();
     state.insert("version".to_string(), version);
     save_sonora_state(paths, &state).map_err(|e| e.to_string())
@@ -271,7 +279,7 @@ mod tests {
         let root = sonora_root(&paths);
         std::fs::create_dir_all(&root).unwrap();
 
-        extract_sonora_release(&zip, &paths, &root).unwrap();
+        extract_sonora_release(io::Cursor::new(&zip), &paths, &root).unwrap();
 
         assert_eq!(std::fs::read(root.join("data").join("master.dat")).unwrap(), b"master");
         assert!(root.join("fallout2.cfg").is_file());
@@ -289,7 +297,7 @@ mod tests {
         let paths = Paths::new(tmp.path().to_path_buf());
         let root = sonora_root(&paths);
         std::fs::create_dir_all(&root).unwrap();
-        assert!(extract_sonora_release(&zip, &paths, &root).is_err());
+        assert!(extract_sonora_release(io::Cursor::new(&zip), &paths, &root).is_err());
     }
 
     #[test]
@@ -299,7 +307,7 @@ mod tests {
         let paths = Paths::new(tmp.path().to_path_buf());
         let root = sonora_root(&paths);
         std::fs::create_dir_all(&root).unwrap();
-        let err = extract_sonora_release(&zip, &paths, &root).unwrap_err();
+        let err = extract_sonora_release(io::Cursor::new(&zip), &paths, &root).unwrap_err();
         assert!(err.contains("layout has changed"));
     }
 
@@ -313,8 +321,25 @@ mod tests {
         let paths = Paths::new(tmp.path().to_path_buf());
         let root = sonora_root(&paths);
         std::fs::create_dir_all(&root).unwrap();
-        let err = extract_sonora_release(&zip, &paths, &root).unwrap_err();
+        let err = extract_sonora_release(io::Cursor::new(&zip), &paths, &root).unwrap_err();
         assert!(err.contains("no recognized files found"));
+    }
+
+    #[test]
+    fn extract_sonora_release_rejects_a_path_escaping_the_install_folder_and_writes_nothing() {
+        let zip = build_zip(&[
+            ("Fallout_Sonora_1_16_E/data/master.dat", b"master"),
+            ("Fallout_Sonora_1_16_E/../../escaped.txt", b"evil"),
+        ]);
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = Paths::new(tmp.path().to_path_buf());
+        let root = sonora_root(&paths).join("inner");
+        std::fs::create_dir_all(&root).unwrap();
+
+        let err = extract_sonora_release(io::Cursor::new(&zip), &paths, &root).unwrap_err();
+        assert!(err.contains("outside the install folder"));
+        assert!(!tmp.path().join("escaped.txt").exists());
+        assert!(!root.join("data").exists());
     }
 
     #[test]

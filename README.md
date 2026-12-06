@@ -38,6 +38,8 @@ real labeled controls instead of raw config text, manage your mods and saves, an
   plus "Verify install", which finds missing or damaged files and offers to repair them, and
   "Uninstall", which keeps your saves so a later reinstall picks them back up (see
   [docs/adr/0016-campaign-uninstall-and-verify.md](docs/adr/0016-campaign-uninstall-and-verify.md)).
+  Installs and updates are all or nothing: a failed or interrupted download never leaves a
+  half-installed campaign behind, and updating keeps your saves and settings.
 - Tells you when it's out of date, too. The status bar swaps its build readout for a clickable
   "UPDATE AVAILABLE" the moment a newer launcher release exists - it opens the releases page, never
   downloads or replaces itself automatically (see
