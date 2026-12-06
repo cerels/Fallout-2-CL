@@ -1142,7 +1142,7 @@ dependencies = [
 
 [[package]]
 name = "f2launcher"
-version = "2026.12.6-4"
+version = "2026.12.6-6"
 dependencies = [
  "f2launcher-ui",
  "flate2",

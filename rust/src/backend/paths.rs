@@ -29,6 +29,51 @@ pub const PREVIEW_PIXELS: usize = PREVIEW_W as usize * PREVIEW_H as usize;
 /// `fallout-fission`) needs `set_campaign_bin_names()` called with its own list.
 pub const CE_BIN_NAMES: &[&str] = &["fallout2-ce", "fallout2-ce.exe"];
 
+/// Where fallout2-ce's macOS build sits in a campaign root once installed. It ships as an app
+/// bundle rather than a bare binary (see `ce_install`), so `find_bin` also looks inside it.
+pub const CE_MAC_APP: &str = "Fallout II Community Edition.app";
+
+/// The first of `names` that exists as a file under `root`. Whenever `names` includes CE's
+/// own `fallout2-ce`, the executable inside a `CE_MAC_APP` bundle counts too, so every
+/// campaign built on fallout2-ce finds the macOS build without listing it separately.
+pub fn find_bin(root: &Path, names: &[&str]) -> Option<PathBuf> {
+    for name in names {
+        let candidate = root.join(name);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    if names.contains(&"fallout2-ce") {
+        return app_bundle_executable(&root.join(CE_MAC_APP));
+    }
+    None
+}
+
+/// The executable inside a macOS `.app` bundle: the one `Contents/Info.plist` names as
+/// `CFBundleExecutable`, or else the only file in `Contents/MacOS`. `None` if neither works.
+pub fn app_bundle_executable(app: &Path) -> Option<PathBuf> {
+    let macos_dir = app.join("Contents").join("MacOS");
+    let plist = std::fs::read_to_string(app.join("Contents").join("Info.plist")).unwrap_or_default();
+    if let Some(name) = plist_string(&plist, "CFBundleExecutable") {
+        let candidate = macos_dir.join(name);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    let mut files: Vec<PathBuf> =
+        std::fs::read_dir(&macos_dir).ok()?.filter_map(Result::ok).map(|e| e.path()).filter(|p| p.is_file()).collect();
+    if files.len() == 1 { files.pop() } else { None }
+}
+
+/// The `<string>` value right after `<key>key</key>` in an XML property list. Just enough
+/// for `Info.plist`; a binary plist simply yields `None`.
+fn plist_string(plist: &str, key: &str) -> Option<String> {
+    let after_key = plist.split_once(&format!("<key>{key}</key>"))?.1;
+    let value = after_key.trim_start().strip_prefix("<string>")?;
+    let (value, _) = value.split_once("</string>")?;
+    Some(value.trim().to_string())
+}
+
 pub struct Paths {
     launcher_dir: PathBuf,
     active_root: RefCell<PathBuf>,
@@ -100,17 +145,11 @@ impl Paths {
     }
 
     /// The active campaign's engine binary, if any of `set_campaign_bin_names()`'s names
-    /// exist; otherwise the first such name, so callers have something to report as missing.
+    /// exist (see `find_bin`, which also covers CE's macOS app bundle); otherwise the first such name, so callers have something to report as missing.
     pub fn game_bin(&self) -> PathBuf {
         let root = self.game_dir();
         let names = *self.active_bin_names.borrow();
-        for name in names {
-            let candidate = root.join(name);
-            if candidate.is_file() {
-                return candidate;
-            }
-        }
-        root.join(names.first().copied().unwrap_or("fallout2-ce"))
+        find_bin(&root, names).unwrap_or_else(|| root.join(names.first().copied().unwrap_or("fallout2-ce")))
     }
 
     pub fn backup_dir(&self) -> PathBuf {
@@ -308,6 +347,52 @@ mod tests {
         let paths = paths_in(tmp.path());
 
         assert!(paths.mod_installed("fo1_base"));
+    }
+
+    /// A fake macOS app bundle under `root`, with its executable named `exe`. `plist` writes
+    /// an `Info.plist` naming it; otherwise the bundle has none.
+    fn fake_app(root: &Path, exe: &str, plist: bool) -> PathBuf {
+        let app = root.join(CE_MAC_APP);
+        std::fs::create_dir_all(app.join("Contents").join("MacOS")).unwrap();
+        std::fs::write(app.join("Contents").join("MacOS").join(exe), b"").unwrap();
+        if plist {
+            let xml = format!("<dict>\n  <key>CFBundleExecutable</key>\n  <string>{exe}</string>\n</dict>");
+            std::fs::write(app.join("Contents").join("Info.plist"), xml).unwrap();
+        }
+        app.join("Contents").join("MacOS").join(exe)
+    }
+
+    #[test]
+    fn game_bin_finds_the_executable_inside_the_macos_app_bundle() {
+        let tmp = tempfile::tempdir().unwrap();
+        let exe = fake_app(tmp.path(), "Fallout II Community Edition", true);
+        let paths = paths_in(tmp.path());
+        assert_eq!(paths.game_bin(), exe);
+    }
+
+    #[test]
+    fn app_bundle_executable_follows_the_plist_even_with_other_files_beside_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let exe = fake_app(tmp.path(), "fallout2-ce", true);
+        std::fs::write(exe.with_file_name("helper"), b"").unwrap();
+        assert_eq!(app_bundle_executable(&tmp.path().join(CE_MAC_APP)), Some(exe));
+    }
+
+    #[test]
+    fn app_bundle_executable_falls_back_to_the_only_file_without_a_plist() {
+        let tmp = tempfile::tempdir().unwrap();
+        let exe = fake_app(tmp.path(), "fallout2-ce", false);
+        assert_eq!(app_bundle_executable(&tmp.path().join(CE_MAC_APP)), Some(exe.clone()));
+        std::fs::write(exe.with_file_name("helper"), b"").unwrap();
+        assert_eq!(app_bundle_executable(&tmp.path().join(CE_MAC_APP)), None, "ambiguous without a plist");
+    }
+
+    #[test]
+    fn find_bin_only_looks_in_the_app_bundle_for_ce_names() {
+        let tmp = tempfile::tempdir().unwrap();
+        let exe = fake_app(tmp.path(), "fallout2-ce", true);
+        assert_eq!(find_bin(tmp.path(), CE_BIN_NAMES), Some(exe));
+        assert_eq!(find_bin(tmp.path(), &["fallout-fission"]), None);
     }
 
     #[test]

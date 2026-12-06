@@ -43,8 +43,7 @@ impl Campaign {
     }
 
     pub fn is_installed(&self, paths: &Paths) -> bool {
-        let root = self.root(paths);
-        self.bin_names.iter().any(|name| root.join(name).is_file())
+        super::paths::find_bin(&self.root(paths), self.bin_names).is_some()
     }
 }
 
