@@ -113,7 +113,7 @@ afterwards: the schema tests catch malformed files.
 
 - Add or update tests in `backend/` for any behavior change there.
 - A new design decision, or a reversal of an old one, gets a new ADR in `docs/adr/` using the next
-  number (currently 0015). Follow the style of the existing ones: the decision, the options
+  number (currently 0016). Follow the style of the existing ones: the decision, the options
   considered, the consequences.
 - If a change affects what players see, update README.md's feature list, and the glossary if it
   adds a term.

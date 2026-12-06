@@ -4,6 +4,7 @@
 //! Each module here is a 1:1 behavioral port of its Python counterpart of the same name;
 //! only the implementation idioms change to fit Rust.
 
+pub mod campaign_files;
 pub mod campaigns;
 pub mod ce_install;
 pub mod dat;
