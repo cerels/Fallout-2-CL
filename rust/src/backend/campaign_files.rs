@@ -2,7 +2,7 @@
 //! them later ("Verify install"), and removing a campaign again ("Uninstall"). The
 //! per-campaign `*_install.rs` modules only know how to download and unpack; this module
 //! never downloads anything. Repair is simply running that campaign's installer again.
-//! See `docs/adr/0015-campaign-uninstall-and-verify.md`.
+//! See `docs/adr/0016-campaign-uninstall-and-verify.md`.
 //!
 //! The file list (the "install manifest") lives in `<campaign root>/.f2launcher-files.json`
 //! and maps each file's path, relative to the campaign root, to its size in bytes. Sizes,

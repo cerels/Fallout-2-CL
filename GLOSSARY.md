@@ -12,7 +12,7 @@ _Avoid_: Mod (for Et Tu/Sonora/Nevada — they're whole separate games, not drop
 The self-contained directory holding one campaign's engine binary, data archives, `mods/` folder and config files. For Vanilla/CE it's the launcher's own game folder (`GAME_DIR`); for Et Tu/Sonora/Nevada it's a dedicated subfolder underneath that same folder (e.g. `Fallout1in2/`, `Sonora/`, `Nevada/`), self-contained enough to coexist without colliding with the vanilla files sitting beside it.
 
 **Install manifest**:
-The list of files (and their sizes) a campaign's installer put down, saved as `.f2launcher-files.json` in the campaign root. "Verify install" checks a campaign against it; saves, `mods/`, settings and logs are never in it. For Vanilla/CE it lists only the CE engine files, never the player's own Fallout 2 game (see `docs/adr/0015-campaign-uninstall-and-verify.md`).
+The list of files (and their sizes) a campaign's installer put down, saved as `.f2launcher-files.json` in the campaign root. "Verify install" checks a campaign against it; saves, `mods/`, settings and logs are never in it. For Vanilla/CE it lists only the CE engine files, never the player's own Fallout 2 game (see `docs/adr/0016-campaign-uninstall-and-verify.md`).
 _Avoid_: Companion manifest (`mods/.f2launcher-rpu.json`, which is RPU's own record of its bundled companions).
 
 **RPU** (Restoration Project Updated):
