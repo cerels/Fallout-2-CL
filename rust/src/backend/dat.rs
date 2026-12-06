@@ -60,6 +60,35 @@ impl DatCache {
     }
 }
 
+/// Check that a DAT2 archive is whole: its footer's recorded size matches the file on disk,
+/// its directory parses, and every entry it lists lies inside the file. Catches a truncated
+/// or half-written download without reading the (often hundreds of MB of) file data itself.
+/// `Ok` carries the number of entries; `Err` a short reason fit for a "damaged" report.
+pub fn check_dat(dat: &Path) -> Result<usize, String> {
+    let actual_len = std::fs::metadata(dat).map_err(|e| e.to_string())?.len();
+    if actual_len < 8 {
+        return Err("too small to be a DAT archive".to_string());
+    }
+    let mut file = File::open(dat).map_err(|e| e.to_string())?;
+    file.seek(SeekFrom::End(-8)).map_err(|e| e.to_string())?;
+    let mut footer = [0u8; 8];
+    file.read_exact(&mut footer).map_err(|e| e.to_string())?;
+    let tree_size = u64::from(u32::from_le_bytes(footer[0..4].try_into().unwrap()));
+    let recorded_len = u64::from(u32::from_le_bytes(footer[4..8].try_into().unwrap()));
+    if recorded_len != actual_len {
+        return Err(format!("archive says it is {recorded_len} bytes but the file is {actual_len} bytes"));
+    }
+
+    let entries = read_directory(dat).map_err(|e| format!("unreadable file list: {e}"))?;
+    let data_end = actual_len.saturating_sub(8 + tree_size);
+    for entry in entries.values() {
+        if u64::from(entry.offset) + u64::from(entry.packed_size) > data_end {
+            return Err("a file inside the archive runs past its end".to_string());
+        }
+    }
+    Ok(entries.len())
+}
+
 fn read_directory(dat: &Path) -> io::Result<HashMap<String, DatEntry>> {
     let invalid = |msg: &str| io::Error::new(io::ErrorKind::InvalidData, msg.to_string());
 
@@ -192,6 +221,40 @@ mod tests {
         let path = tmp.path().join("master.dat");
         std::fs::write(&path, build_dat(entries)).unwrap();
         (tmp, path)
+    }
+
+    #[test]
+    fn check_dat_accepts_a_whole_archive() {
+        let (_tmp, path) = write_dat(&[("a.txt", b"hello", false), ("b.txt", b"world", true)]);
+        assert_eq!(check_dat(&path), Ok(2));
+    }
+
+    #[test]
+    fn check_dat_rejects_a_truncated_archive() {
+        let (_tmp, path) = write_dat(&[("a.txt", b"hello", false)]);
+        let bytes = std::fs::read(&path).unwrap();
+        std::fs::write(&path, &bytes[3..]).unwrap();
+        assert!(check_dat(&path).unwrap_err().contains("bytes"));
+    }
+
+    #[test]
+    fn check_dat_rejects_an_entry_pointing_past_the_data() {
+        let mut bytes = build_dat(&[("a.txt", b"hello", false)]);
+        // The single entry's offset is the last u32 of the tree, just before the 8-byte footer.
+        let offset_at = bytes.len() - 8 - 4;
+        bytes[offset_at..offset_at + 4].copy_from_slice(&le_u32(1000));
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("bad.dat");
+        std::fs::write(&path, bytes).unwrap();
+        assert!(check_dat(&path).unwrap_err().contains("runs past"));
+    }
+
+    #[test]
+    fn check_dat_rejects_a_tiny_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("tiny.dat");
+        std::fs::write(&path, b"abc").unwrap();
+        assert!(check_dat(&path).is_err());
     }
 
     #[test]

@@ -31,6 +31,8 @@ pub(crate) enum ConfirmAction {
     InstallCeThenPlay,
     AddCampaignToSteam(&'static Campaign),
     UninstallRpu,
+    UninstallCampaign(&'static Campaign),
+    RepairCampaign(&'static Campaign),
     DeleteMod { dat: String, extra: Vec<String>, catalog_id: Option<String>, extract_to: Option<String> },
     SwitchCampaign(&'static Campaign),
     DeleteSave(u32),
@@ -402,11 +404,14 @@ impl App {
                     let paths = fresh_paths(ce);
                     let result = install_ce(&paths, report).inspect(|()| {
                         crate::backend::shared_settings::seed_new_campaign(&paths, &ce);
+                        pages::campaigns::record_install_manifest(&paths, &ce);
                     });
                     JobOutcome::CeInstall(result)
                 });
             }
             ConfirmAction::AddCampaignToSteam(campaign) => pages::campaigns::add_to_steam_now(self, campaign),
+            ConfirmAction::UninstallCampaign(campaign) => pages::campaigns::uninstall_now(self, ctx, campaign),
+            ConfirmAction::RepairCampaign(campaign) => pages::campaigns::start_install(self, campaign),
             ConfirmAction::UninstallRpu => {
                 delete_rpu(&self.paths);
                 self.needs_reload = true;
@@ -488,6 +493,8 @@ impl App {
                     self.info_dialog = Some((name.to_string(), "Already up to date.".to_string()));
                 }
             }
+            JobOutcome::CampaignVerify(id, report) => pages::campaigns::on_verify_done(self, id, &report),
+            JobOutcome::CampaignUninstall(id, result) => pages::campaigns::on_uninstall_done(self, id, result),
             JobOutcome::ModInstall(id, result) => self.handle_mod_install(&id, result),
             JobOutcome::ModUpdateCheck(id, version) => self.handle_mod_update_check(id, version),
             JobOutcome::LauncherUpdateCheck(version) => self.launcher_update = version,

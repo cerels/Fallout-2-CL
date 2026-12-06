@@ -107,8 +107,8 @@ pub fn check_for_update(paths: &Paths) -> Option<String> {
 /// The zip's top-level folder names (every entry's first path component). Split out from
 /// `install_ettu` so the "has the release layout changed?" sanity check is testable against
 /// a synthetic archive.
-fn top_level_folders(bytes: &[u8]) -> Result<HashSet<String>, String> {
-    let mut zip = zip::ZipArchive::new(io::Cursor::new(bytes)).map_err(|e| e.to_string())?;
+fn top_level_folders(archive: impl Read + io::Seek) -> Result<HashSet<String>, String> {
+    let mut zip = zip::ZipArchive::new(archive).map_err(|e| e.to_string())?;
     let mut top_level = HashSet::new();
     for i in 0..zip.len() {
         let name = zip.by_index(i).map_err(|e| e.to_string())?.name().to_string();
@@ -121,16 +121,17 @@ fn top_level_folders(bytes: &[u8]) -> Result<HashSet<String>, String> {
     Ok(top_level)
 }
 
-/// Download Et Tu's release and extract it whole into its own subfolder, then (Linux only
-/// for now, same scope as CE itself) fetch a native engine binary into that same folder,
-/// since the release only ships Windows ones.
+/// Download Et Tu's release and extract it whole into a staging folder, then (Linux only for
+/// now, same scope as CE itself) fetch a native engine binary into that same folder, since
+/// the release only ships Windows ones. Only once all of that has worked is it moved into Et
+/// Tu's own subfolder (see `staging`), so a failure leaves the existing install untouched.
 pub fn install_ettu(paths: &Paths, on_stage: &dyn Fn(&str)) -> Result<(), String> {
     let campaign = campaign();
     let (url, _filename, version) = resolve_ettu_download()?;
-    let bytes = super::http::get_bytes(&url, super::http::DOWNLOAD_STALL_TIMEOUT)?;
+    let archive = super::staging::download(paths, &url, CAMPAIGN_ID)?;
     on_stage("Installing\u{2026}");
 
-    let top_level = top_level_folders(&bytes)?;
+    let top_level = top_level_folders(archive.open()?)?;
     let expected: HashSet<String> = [campaign.subdir.to_string()].into_iter().collect();
     if top_level != expected {
         let mut found: Vec<&String> = top_level.iter().collect();
@@ -142,16 +143,22 @@ pub fn install_ettu(paths: &Paths, on_stage: &dyn Fn(&str)) -> Result<(), String
         ));
     }
 
-    let mut zip = zip::ZipArchive::new(io::Cursor::new(&bytes)).map_err(|e| e.to_string())?;
-    zip.extract(paths.launcher_dir()).map_err(|e| e.to_string())?;
+    // `ZipArchive::extract` rejects entry names that would escape the folder on its own.
+    let staged = super::staging::new_staging_dir(paths, CAMPAIGN_ID)?;
+    let mut zip = zip::ZipArchive::new(archive.open()?).map_err(|e| e.to_string())?;
+    zip.extract(staged.path()).map_err(|e| e.to_string())?;
+    drop(zip);
+    drop(archive); // free the disk space before the engine download
+    let staged_root = staged.path().join(campaign.subdir);
 
     if cfg!(target_os = "linux") {
-        let _guard = paths.override_campaign_root(ettu_root(paths));
+        let _guard = paths.override_campaign_root(staged_root.clone());
         super::ce_install::install_ce(paths, on_stage)?;
     }
     // Windows: the release's own fallout2-ce.exe/Fallout2.exe already run natively.
     // macOS: not automated yet, same as CE's own install (no native build fetched here).
 
+    super::staging::commit(paths, &staged_root, &ettu_root(paths))?;
     let mut state = load_ettu_state(paths);
     state.insert("version".to_string(), serde_json::Value::String(version));
     save_ettu_state(paths, &state).map_err(|e| e.to_string())
@@ -354,13 +361,13 @@ mod tests {
     #[test]
     fn top_level_folders_sees_the_single_expected_folder() {
         let zip = build_zip(&["Fallout1in2/", "Fallout1in2/fallout2-ce.exe", "Fallout1in2/data/master.dat"]);
-        assert_eq!(top_level_folders(&zip).unwrap(), HashSet::from(["Fallout1in2".to_string()]));
+        assert_eq!(top_level_folders(io::Cursor::new(&zip)).unwrap(), HashSet::from(["Fallout1in2".to_string()]));
     }
 
     #[test]
     fn top_level_folders_flags_an_unexpected_layout() {
         let zip = build_zip(&["Fallout1in2/x", "Extra/y"]);
-        let found = top_level_folders(&zip).unwrap();
+        let found = top_level_folders(io::Cursor::new(&zip)).unwrap();
         assert_eq!(found, HashSet::from(["Fallout1in2".to_string(), "Extra".to_string()]));
     }
 
