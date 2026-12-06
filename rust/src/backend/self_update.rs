@@ -4,8 +4,8 @@
 
 use std::time::Duration;
 
-const LAUNCHER_REPO: &str = "cerels/Fallout-2-CL";
-pub const RELEASES_URL: &str = "https://github.com/cerels/Fallout-2-CL/releases/latest";
+const LAUNCHER_REPO: &str = "cerels/fallout2-ce-launcher";
+pub const RELEASES_URL: &str = "https://github.com/cerels/fallout2-ce-launcher/releases/latest";
 
 /// `latest_tag` (a GitHub release tag, optionally "v"-prefixed) if it differs from
 /// `current_version` - this build's own `CARGO_PKG_VERSION` - else `None`. Split out from
