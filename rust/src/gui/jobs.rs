@@ -1,6 +1,6 @@
 //! Background jobs: installers and mod downloads make network calls that would otherwise
 //! freeze the UI thread, so each one runs on its own `std::thread` and reports back through
-//! a channel polled once per frame - the plain, dependency-free way to do this off the main
+//! a channel polled a few times a second - the plain, dependency-free way to do this off the main
 //! thread (`docs/adr/0005-boring-rust.md`); no async runtime needed for a handful of
 //! one-shot background calls.
 
@@ -64,14 +64,13 @@ pub struct Jobs {
     rx: Receiver<JobOutcome>,
     stage_tx: Sender<(String, String)>,
     stage_rx: Receiver<(String, String)>,
-    in_flight: u32,
 }
 
 impl Jobs {
     pub fn new() -> Self {
         let (tx, rx) = channel();
         let (stage_tx, stage_rx) = channel();
-        Jobs { tx, rx, stage_tx, stage_rx, in_flight: 0 }
+        Jobs { tx, rx, stage_tx, stage_rx }
     }
 
     /// Spawn a background job identified by `key` (a mod id, "rpu", a campaign id, ...) -
@@ -81,7 +80,6 @@ impl Jobs {
     /// A job that has only one stage can just ignore the callback - the UI already shows
     /// *something's* happening from the moment the caller marks the key busy.
     pub fn spawn(&mut self, key: impl Into<String>, work: impl FnOnce(&dyn Fn(&str)) -> JobOutcome + Send + 'static) {
-        self.in_flight += 1;
         let tx = self.tx.clone();
         let stage_tx = self.stage_tx.clone();
         let key = key.into();
@@ -103,15 +101,10 @@ impl Jobs {
         });
     }
 
-    pub fn in_flight(&self) -> bool {
-        self.in_flight > 0
-    }
-
     /// Drain whatever jobs have finished since the last poll.
     pub fn poll(&mut self) -> Vec<JobOutcome> {
         let mut out = Vec::new();
         while let Ok(outcome) = self.rx.try_recv() {
-            self.in_flight = self.in_flight.saturating_sub(1);
             out.push(outcome);
         }
         out

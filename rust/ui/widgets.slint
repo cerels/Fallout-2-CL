@@ -1,0 +1,698 @@
+// The launcher's own widget kit, drawn from scratch so every control wears the terminal skin
+// and shows a clear focus ring: keyboard and gamepad players (Steam Deck) move focus with
+// Tab or the D-pad, so "where am I" must always be visible. Left/Right adjust whatever
+// control has focus (toggle, choice, slider), so a D-pad alone can change any setting.
+
+import { Theme } from "theme.slint";
+
+// A text label in the body face. Kept as a component so wrapping and color are consistent.
+export component Body inherits Text {
+    font-family: Theme.sans;
+    font-size: Theme.body;
+    color: Theme.text;
+    wrap: word-wrap;
+}
+
+export component Muted inherits Text {
+    font-family: Theme.sans;
+    font-size: Theme.body;
+    color: Theme.muted;
+    wrap: word-wrap;
+}
+
+export component Small inherits Text {
+    font-family: Theme.sans;
+    font-size: Theme.small;
+    color: Theme.muted;
+    wrap: word-wrap;
+}
+
+// Chrome text: Plex Mono, used for headers, labels and readouts.
+export component Mono inherits Text {
+    font-family: Theme.mono;
+    font-size: Theme.body;
+    color: Theme.text;
+}
+
+// Text-only spinner for running jobs (ADR 0006: a spinner and stage text, no byte progress).
+export component Spinner inherits HorizontalLayout {
+    in property <string> stage: "Working…";
+    spacing: 8px;
+    Mono {
+        text: mod(animation-tick() / 120ms, 4) < 1 ? "[|]" : mod(animation-tick() / 120ms, 4) < 2 ? "[/]" : mod(animation-tick() / 120ms, 4) < 3 ? "[-]" : "[\\]";
+        color: Theme.accent;
+        vertical-alignment: center;
+    }
+    Muted {
+        text: root.stage;
+        vertical-alignment: center;
+        wrap: no-wrap;
+    }
+}
+
+// A small status tag such as ACTIVE or NOT INSTALLED, outlined in its color.
+export component Tag inherits Rectangle {
+    in property <string> text;
+    in property <color> tone: Theme.accent;
+    border-width: 1px;
+    border-color: root.tone;
+    border-radius: Theme.radius-small;
+    height: 20px;
+    width: label.preferred-width + 12px;
+    label := Mono {
+        text: root.text;
+        color: root.tone;
+        font-size: 11px;
+        font-weight: 700;
+        x: 6px;
+        vertical-alignment: center;
+        height: parent.height;
+    }
+}
+
+// kind: "normal", "primary" (the accent action of a panel), "danger" (destroys something),
+// "quiet" (borderless, for secondary links like "Source").
+export component Button inherits Rectangle {
+    in property <string> text;
+    in property <string> kind: "normal";
+    in property <bool> enabled: true;
+    in property <bool> compact: false;
+    // The launch bar's big button.
+    in property <bool> large: false;
+    out property <bool> has-focus: focus.has-focus;
+    callback clicked();
+    public function focus-me() {
+        focus.focus();
+    }
+
+    property <color> tone: kind == "danger" ? Theme.danger : kind == "primary" ? Theme.accent : Theme.text;
+
+    min-width: label.preferred-width + (compact ? 16px : 26px);
+    height: large ? 54px : compact ? 26px : 32px;
+    border-radius: Theme.radius-small;
+    border-width: focus.has-focus ? 2px : (kind == "quiet" ? 0px : 1px);
+    border-color: focus.has-focus ? Theme.accent : kind == "primary" ? Theme.accent : kind == "danger" ? Theme.danger.transparentize(50%) : Theme.line-strong;
+    background: !enabled ? transparent : touch.pressed ? Theme.accent-soft : touch.has-hover ? (kind == "primary" ? Theme.accent-wash : Theme.hover) : (kind == "primary" ? Theme.accent-wash : transparent);
+    opacity: enabled ? 1 : 0.4;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if (root.enabled) { root.clicked(); } }
+
+    label := Text {
+        text: root.text;
+        font-family: Theme.mono;
+        font-size: root.large ? 17px : root.compact ? 12px : 13px;
+        font-weight: root.kind == "primary" ? 700 : 400;
+        color: root.tone;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    focus := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == " ") {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => {
+            focus.focus();
+            root.clicked();
+        }
+    }
+}
+
+export component Toggle inherits Rectangle {
+    in property <bool> checked;
+    in property <bool> enabled: true;
+    in property <string> label;
+    callback toggled(bool);
+
+    width: 44px;
+    height: 24px;
+    border-radius: 12px;
+    background: checked ? Theme.accent : Theme.raised;
+    border-width: focus.has-focus ? 2px : 1px;
+    border-color: focus.has-focus ? Theme.strong : checked ? Theme.accent : Theme.line-strong;
+    opacity: enabled ? 1 : 0.4;
+    accessible-role: switch;
+    accessible-checked: root.checked;
+    accessible-label: root.label;
+    accessible-action-default => { root.toggled(!root.checked); }
+
+    knob := Rectangle {
+        width: 16px;
+        height: 16px;
+        y: 4px;
+        x: root.checked ? root.width - self.width - 4px : 4px;
+        border-radius: 8px;
+        background: root.checked ? Theme.void : Theme.muted;
+        animate x { duration: 120ms; }
+    }
+    focus := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == " ") {
+                root.toggled(!root.checked);
+                return accept;
+            }
+            if (event.text == Key.LeftArrow && root.checked) {
+                root.toggled(false);
+                return accept;
+            }
+            if (event.text == Key.RightArrow && !root.checked) {
+                root.toggled(true);
+                return accept;
+            }
+            reject
+        }
+    }
+    TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => {
+            focus.focus();
+            root.toggled(!root.checked);
+        }
+    }
+}
+
+export component Check inherits Rectangle {
+    in property <bool> checked;
+    in property <bool> enabled: true;
+    in property <string> label;
+    callback toggled(bool);
+
+    width: 20px;
+    height: 20px;
+    border-radius: Theme.radius-small;
+    border-width: focus.has-focus ? 2px : 1px;
+    border-color: focus.has-focus ? Theme.strong : checked ? Theme.accent : Theme.line-strong;
+    background: checked ? Theme.accent : transparent;
+    opacity: enabled ? 1 : 0.4;
+    accessible-role: checkbox;
+    accessible-checked: root.checked;
+    accessible-label: root.label;
+    accessible-action-default => { root.toggled(!root.checked); }
+
+    Mono {
+        text: root.checked ? "✓" : "";
+        color: Theme.void;
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    focus := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == " ") {
+                root.toggled(!root.checked);
+                return accept;
+            }
+            reject
+        }
+    }
+    TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => {
+            focus.focus();
+            root.toggled(!root.checked);
+        }
+    }
+}
+
+// A drop-down. Left/Right step through the options in place (for the D-pad); Enter, Space
+// or a click opens the full list.
+export component Choice inherits Rectangle {
+    in property <[string]> options;
+    in property <int> index: -1;
+    in property <string> placeholder: "Custom…";
+    in property <bool> enabled: true;
+    in property <string> label;
+    callback picked(int);
+
+    width: 230px;
+    height: 32px;
+    border-radius: Theme.radius-small;
+    border-width: focus.has-focus ? 2px : 1px;
+    border-color: focus.has-focus ? Theme.accent : Theme.line-strong;
+    background: touch.has-hover ? Theme.hover : Theme.inset;
+    opacity: enabled ? 1 : 0.4;
+    accessible-role: combobox;
+    accessible-label: root.label;
+    accessible-value: root.index >= 0 ? root.options[root.index] : root.placeholder;
+
+    Text {
+        x: 10px;
+        width: parent.width - 34px;
+        height: parent.height;
+        text: root.index >= 0 && root.index < root.options.length ? root.options[root.index] : root.placeholder;
+        font-family: Theme.sans;
+        font-size: Theme.body;
+        color: Theme.text;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Mono {
+        x: parent.width - 22px;
+        height: parent.height;
+        text: "▾";
+        color: Theme.accent;
+        vertical-alignment: center;
+    }
+    focus := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == " ") {
+                popup.show();
+                return accept;
+            }
+            if (event.text == Key.LeftArrow && root.index > 0) {
+                root.picked(root.index - 1);
+                return accept;
+            }
+            if (event.text == Key.RightArrow && root.index < root.options.length - 1) {
+                root.picked(root.index + 1);
+                return accept;
+            }
+            reject
+        }
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => {
+            focus.focus();
+            popup.show();
+        }
+    }
+    popup := PopupWindow {
+        x: 0;
+        y: root.height + 2px;
+        width: root.width;
+        Rectangle {
+            background: Theme.raised;
+            border-width: 1px;
+            border-color: Theme.accent;
+            border-radius: Theme.radius-small;
+            VerticalLayout {
+                padding: 4px;
+                for option[i] in root.options: Rectangle {
+                    height: 28px;
+                    background: i == root.index ? Theme.accent-wash : item-touch.has-hover ? Theme.hover : transparent;
+                    Text {
+                        x: 8px;
+                        width: parent.width - 16px;
+                        height: parent.height;
+                        text: option;
+                        font-family: Theme.sans;
+                        font-size: Theme.body;
+                        color: i == root.index ? Theme.accent : Theme.text;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    item-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.picked(i); }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// A horizontal slider. Dragging previews the value and commits on release; Left/Right step
+// it from the keyboard or D-pad.
+export component Slider inherits Rectangle {
+    in property <float> value;
+    in property <float> minimum: 0;
+    in property <float> maximum: 100;
+    in property <float> step: 1;
+    in property <string> display;
+    in property <bool> enabled: true;
+    in property <string> label;
+    callback committed(float);
+
+    property <float> shown: drag.pressed ? self.preview : root.value;
+    property <float> preview: root.value;
+    property <float> span: max(root.maximum - root.minimum, 0.0001);
+
+    width: 300px;
+    height: 32px;
+    opacity: enabled ? 1 : 0.4;
+    accessible-role: slider;
+    accessible-label: root.label;
+    accessible-value: root.display;
+    accessible-value-minimum: root.minimum;
+    accessible-value-maximum: root.maximum;
+    accessible-value-step: root.step;
+
+    track := Rectangle {
+        x: 0;
+        width: parent.width - 64px;
+        height: 4px;
+        y: (parent.height - self.height) / 2;
+        background: Theme.raised;
+        border-radius: 2px;
+        Rectangle {
+            x: 0;
+            width: parent.width * (root.shown - root.minimum) / root.span;
+            height: parent.height;
+            background: Theme.accent;
+            border-radius: 2px;
+        }
+    }
+    thumb := Rectangle {
+        width: 14px;
+        height: 14px;
+        border-radius: 7px;
+        x: track.x + track.width * (root.shown - root.minimum) / root.span - self.width / 2;
+        y: (parent.height - self.height) / 2;
+        background: Theme.strong;
+        border-width: focus.has-focus ? 3px : 0px;
+        border-color: Theme.accent;
+    }
+    Mono {
+        x: parent.width - 56px;
+        width: 56px;
+        height: parent.height;
+        text: root.display;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+        color: Theme.text;
+    }
+    focus := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if (event.text == Key.LeftArrow) {
+                root.committed(max(root.minimum, root.value - root.step));
+                return accept;
+            }
+            if (event.text == Key.RightArrow) {
+                root.committed(min(root.maximum, root.value + root.step));
+                return accept;
+            }
+            reject
+        }
+    }
+    drag := TouchArea {
+        x: track.x - 8px;
+        width: track.width + 16px;
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        function at(x: length) -> float {
+            let raw = root.minimum + clamp((x - 8px) / track.width, 0, 1) * root.span;
+            return round(raw / root.step) * root.step;
+        }
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down) {
+                focus.focus();
+                root.preview = self.at(self.mouse-x);
+            }
+            if (event.kind == PointerEventKind.up) {
+                root.committed(self.at(self.mouse-x));
+            }
+        }
+        moved => {
+            root.preview = self.at(self.mouse-x);
+        }
+    }
+}
+
+// A single-line text box. `edited` fires as the player types, `accepted` on Enter. Bind
+// `text` two-way for a field the player owns (search), or feed `value` for one that shows
+// state from Rust: a new `value` replaces whatever was typed.
+export component TextField inherits Rectangle {
+    in-out property <string> text;
+    in property <string> value;
+    in property <string> placeholder;
+    in property <bool> read-only: false;
+    in property <bool> enabled: true;
+    in property <bool> mono: false;
+    in property <string> label;
+    out property <bool> has-focus: input.has-focus;
+    callback edited(string);
+    callback accepted(string);
+    callback focus-lost(string);
+    public function focus-input() {
+        input.focus();
+    }
+
+    changed value => {
+        root.text = root.value;
+    }
+    init => {
+        if (root.value != "") {
+            root.text = root.value;
+        }
+    }
+
+    height: 32px;
+    min-width: 80px;
+    border-radius: Theme.radius-small;
+    border-width: input.has-focus ? 2px : 1px;
+    border-color: input.has-focus ? Theme.accent : Theme.line-strong;
+    background: Theme.inset;
+    opacity: enabled ? 1 : 0.4;
+    clip: true;
+
+    Text {
+        x: 10px;
+        height: parent.height;
+        text: root.placeholder;
+        visible: input.text == "" && !input.has-focus;
+        color: Theme.faint;
+        font-family: root.mono ? Theme.mono : Theme.sans;
+        font-size: Theme.body;
+        vertical-alignment: center;
+    }
+    input := TextInput {
+        x: 10px;
+        width: parent.width - 20px;
+        height: parent.height;
+        text <=> root.text;
+        read-only: root.read-only;
+        enabled: root.enabled;
+        color: Theme.text;
+        selection-background-color: Theme.accent-soft;
+        selection-foreground-color: Theme.strong;
+        font-family: root.mono ? Theme.mono : Theme.sans;
+        font-size: Theme.body;
+        vertical-alignment: center;
+        single-line: true;
+        accessible-label: root.label;
+        edited => { root.edited(self.text); }
+        accepted => { root.accepted(self.text); }
+        changed has-focus => {
+            if (!self.has-focus) {
+                root.focus-lost(self.text);
+            }
+        }
+    }
+}
+
+// A number with − and + buttons either side. Typing works too; the value is committed on
+// Enter or when focus leaves.
+export component NumberBox inherits HorizontalLayout {
+    in property <string> value;
+    in property <string> suffix;
+    in property <bool> enabled: true;
+    in property <string> label;
+    in property <length> field-width: 84px;
+    callback stepped(int);
+    callback committed(string);
+
+    spacing: 4px;
+    Button {
+        text: "−";
+        compact: true;
+        enabled: root.enabled;
+        width: 28px;
+        clicked => { root.stepped(-1); }
+    }
+    field := TextField {
+        width: root.field-width;
+        value: root.value;
+        mono: true;
+        enabled: root.enabled;
+        label: root.label;
+        accepted(text) => { root.committed(text); }
+        focus-lost(text) => { if (text != root.value) { root.committed(text); } }
+    }
+    Button {
+        text: "+";
+        compact: true;
+        enabled: root.enabled;
+        width: 28px;
+        clicked => { root.stepped(1); }
+    }
+    if root.suffix != "": Mono {
+        text: root.suffix;
+        color: Theme.muted;
+        vertical-alignment: center;
+    }
+}
+
+// Shows a key binding; when capturing, the next key press is reported to Rust, which maps
+// it to the engine's DirectInput code.
+export component KeyCapture inherits Rectangle {
+    in property <string> display;
+    in property <bool> capturing;
+    in property <bool> enabled: true;
+    in property <string> label;
+    callback start();
+    callback captured(string, bool, bool, bool);
+    callback cancel();
+
+    width: 230px;
+    height: 32px;
+    border-radius: Theme.radius-small;
+    border-width: focus.has-focus || root.capturing ? 2px : 1px;
+    border-color: root.capturing ? Theme.warning : focus.has-focus ? Theme.accent : Theme.line-strong;
+    background: root.capturing ? Theme.warning.transparentize(88%) : Theme.inset;
+    opacity: enabled ? 1 : 0.4;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-value: root.display;
+
+    Mono {
+        text: root.capturing ? "Press a key (Esc cancels)" : root.display;
+        color: root.capturing ? Theme.warning : Theme.text;
+        font-size: root.capturing ? 12px : Theme.body;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    focus := FocusScope {
+        enabled: root.enabled;
+        changed has-focus => {
+            if (!self.has-focus && root.capturing) {
+                root.cancel();
+            }
+        }
+        key-pressed(event) => {
+            if (root.capturing) {
+                if (event.text == Key.Escape) {
+                    root.cancel();
+                    return accept;
+                }
+                if (event.text == Key.Shift || event.text == Key.Control || event.text == Key.Alt || event.text == Key.ShiftR || event.text == Key.ControlR || event.text == Key.AltGr || event.text == Key.Meta) {
+                    return accept;
+                }
+                root.captured(event.text, event.modifiers.control, event.modifiers.alt, event.modifiers.shift);
+                return accept;
+            }
+            if (event.text == Key.Return || event.text == " ") {
+                root.start();
+                return accept;
+            }
+            reject
+        }
+    }
+    TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => {
+            focus.focus();
+            root.start();
+        }
+    }
+}
+
+// A titled panel: the section box every page is built from. The title is the only place
+// the accent color appears inside it, so it reads as a label on a terminal module.
+export component Panel inherits Rectangle {
+    in property <string> title;
+    in property <string> note;
+    background: Theme.panel;
+    border-width: 1px;
+    border-color: Theme.line;
+    border-radius: Theme.radius;
+
+    VerticalLayout {
+        padding: 18px;
+        padding-top: 14px;
+        spacing: 12px;
+        if root.title != "": HorizontalLayout {
+            spacing: 10px;
+            Mono {
+                text: root.title;
+                color: Theme.accent;
+                font-weight: 700;
+                font-size: 13px;
+                vertical-alignment: center;
+            }
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    height: 1px;
+                    background: Theme.line;
+                }
+            }
+            if root.note != "": Small {
+                text: root.note;
+                wrap: no-wrap;
+                vertical-alignment: center;
+            }
+        }
+        @children
+    }
+}
+
+// A thin rule between rows inside a panel.
+export component Rule inherits Rectangle {
+    height: 1px;
+    background: Theme.line;
+}
+
+// A page's heading: title in the accent color plus an optional one-line intro.
+export component PageHeader inherits VerticalLayout {
+    in property <string> title;
+    in property <string> intro;
+    spacing: 6px;
+    Text {
+        text: root.title;
+        font-family: Theme.mono;
+        font-size: Theme.title;
+        font-weight: 700;
+        color: Theme.strong;
+    }
+    if root.intro != "": Muted {
+        text: root.intro;
+    }
+}
+
+// A vertically scrolling area with a slim themed scrollbar. Content goes in as children.
+export component Scroller inherits Rectangle {
+    in-out property <length> content-y <=> flick.content-y;
+    in property <length> content-padding: 28px;
+    in property <length> max-content-width: 1000px;
+
+    flick := Flickable {
+        width: parent.width;
+        height: parent.height;
+        content-width: self.width;
+        content-height: content.preferred-height;
+        content := VerticalLayout {
+            width: min(flick.width, root.max-content-width + 2 * root.content-padding);
+            padding: root.content-padding;
+            padding-right: root.content-padding + 8px;
+            spacing: 18px;
+            @children
+        }
+    }
+    if flick.content-height > flick.height: Rectangle {
+        x: parent.width - 8px;
+        width: 4px;
+        y: -flick.content-y / flick.content-height * flick.height;
+        height: max(24px, flick.height * flick.height / flick.content-height);
+        border-radius: 2px;
+        background: Theme.line-strong;
+    }
+}

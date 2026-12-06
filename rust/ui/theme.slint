@@ -1,0 +1,44 @@
+// Design tokens for the terminal skin (ADR 0008, docs/terminal-ui-blueprint.md): a neutral
+// near-black base, one accent per campaign that Rust sets on every switch, and a fixed set
+// of status colors that mean the same thing whichever campaign is active.
+
+import "../assets/fonts/IBMPlexMono-Regular.ttf";
+import "../assets/fonts/IBMPlexMono-Bold.ttf";
+import "../assets/fonts/Inter-Regular.ttf";
+import "../assets/fonts/Inter-Bold.ttf";
+
+export global Theme {
+    // Set from Rust (`gui::view::apply_campaign`) to the active campaign's accent.
+    in-out property <color> accent: #5dfc8a;
+
+    out property <color> void: #0a0b0a;
+    out property <color> panel: #121412;
+    out property <color> raised: #181b18;
+    out property <color> inset: #060706;
+    out property <color> line: #262b27;
+    out property <color> line-strong: #3a423c;
+    out property <color> text: #eaf2ec;
+    out property <color> strong: #f6fbf7;
+    out property <color> muted: #8fa394;
+    out property <color> faint: #5c665e;
+    out property <color> danger: #ff3b5c;
+    out property <color> warning: #ffd23f;
+    out property <color> success: #2de8c0;
+
+    // Tints derived from the accent, so nothing stays green when Et Tu (blue) or Nevada (red)
+    // is active.
+    out property <color> accent-wash: accent.transparentize(88%);
+    out property <color> accent-soft: accent.transparentize(70%);
+    out property <color> hover: #ffffff0d;
+
+    out property <string> mono: "IBM Plex Mono";
+    out property <string> sans: "Inter";
+
+    // Corners stay small: panels read as bolted-on terminal modules, not app cards.
+    out property <length> radius: 3px;
+    out property <length> radius-small: 2px;
+
+    out property <length> body: 14px;
+    out property <length> small: 12px;
+    out property <length> title: 20px;
+}

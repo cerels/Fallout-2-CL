@@ -1,18 +1,20 @@
-//! The egui/eframe desktop frontend, built on top of the finished backend (see
-//! `src/backend/`). A terminal-inspired skin: heavy true-dark backgrounds, monospace chrome,
-//! and a per-campaign accent color that re-tints the active state - see
-//! `docs/adr/0004-rust-rewrite.md` and `docs/adr/0008-terminal-skin-escalation.md`. Boring Rust
-//! throughout (`docs/adr/0005`): plain structs, `Rc`/clones over lifetimes, no generics or
-//! trait-object machinery beyond what egui itself asks for.
+//! The desktop frontend, built with Slint on top of the backend (`src/backend/`). The
+//! layout lives in `ui/*.slint` (the `f2launcher-ui` crate); this module owns all state and
+//! behavior and pushes view data into the window after every event
+//! (`docs/adr/0017-slint-replaces-egui.md`). The look is the terminal skin from ADR 0008.
+//! Boring Rust throughout (`docs/adr/0005`): plain structs, `Rc<RefCell<>>` for the one
+//! shared `App`, flat enums for actions.
+
+pub(crate) use f2launcher_ui::*;
 
 pub(crate) mod app;
 pub(crate) mod errors;
+mod images;
 pub(crate) mod jobs;
-mod keys_egui;
+mod keys;
+mod models;
 pub(crate) mod open;
 mod pages;
 pub(crate) mod store;
-pub(crate) mod theme;
-pub(crate) mod widgets;
 
-pub use app::{App, LaunchRequest};
+pub use app::{LaunchRequest, run};

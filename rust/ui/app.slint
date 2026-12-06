@@ -1,0 +1,606 @@
+// The launcher window: a sidebar (campaign switcher, search, page list), the current page
+// in a scroll area, and a launch bar that says exactly what the big button will start.
+// All state lives in Rust (`gui::app::App`); this file only lays it out and reports clicks.
+
+import { Theme } from "theme.slint";
+import { Body, Muted, Small, Mono, Button, Spinner, TextField, Scroller, PageHeader } from "widgets.slint";
+import { SettingItem, SettingsApi, SettingsList } from "settings.slint";
+import { SaveCard, PlayApi, PlayPage } from "play.slint";
+import { CampaignCard, CampaignsApi, CampaignsPage } from "campaigns.slint";
+import { ModItem, ModsApi, ModsPage } from "mods.slint";
+import { BundledItem, RpuApi, RpuPage } from "rpu.slint";
+import { FolderLink, InfoLine, LauncherApi, LauncherPage } from "launcher.slint";
+
+export { Theme, SettingItem, SettingsApi, SaveCard, PlayApi, CampaignCard, CampaignsApi, ModItem, ModsApi, BundledItem, RpuApi, FolderLink, InfoLine, LauncherApi }
+
+export struct NavItem {
+    key: string,
+    label: string,
+    // Section label to draw above this entry ("" for none).
+    header: string,
+    attention: bool,
+    enabled: bool,
+    hits: int,
+}
+
+export struct SwitchItem {
+    id: string,
+    badge: string,
+    name: string,
+    accent: color,
+    installed: bool,
+    current: bool,
+}
+
+component NavButton inherits Rectangle {
+    in property <NavItem> item;
+    in property <bool> current;
+    in property <bool> searching;
+    callback clicked();
+
+    height: 34px;
+    background: root.current ? Theme.accent-wash : touch.has-hover ? Theme.hover : transparent;
+    border-radius: Theme.radius-small;
+    border-width: focus.has-focus ? 2px : 0px;
+    border-color: Theme.accent;
+    opacity: item.enabled ? 1 : 0.35;
+    accessible-role: tab;
+    accessible-label: item.label;
+
+    // The selection bar on the left edge, like a terminal cursor.
+    Rectangle {
+        x: 0;
+        width: 3px;
+        background: root.current ? Theme.accent : transparent;
+    }
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 10px;
+        spacing: 8px;
+        Mono {
+            text: item.label;
+            color: item.attention ? Theme.warning : root.current ? Theme.accent : Theme.text;
+            font-weight: root.current ? 700 : 400;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if item.attention: Mono {
+            text: "[!]";
+            color: Theme.warning;
+            font-weight: 700;
+            vertical-alignment: center;
+            horizontal-stretch: 0;
+        }
+        if root.searching && item.hits > 0: Mono {
+            text: item.hits;
+            color: Theme.accent;
+            font-size: 12px;
+            vertical-alignment: center;
+            horizontal-alignment: right;
+            horizontal-stretch: 0;
+        }
+    }
+    focus := FocusScope {
+        enabled: item.enabled;
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == " ") {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+    touch := TouchArea {
+        enabled: item.enabled;
+        mouse-cursor: pointer;
+        clicked => {
+            focus.focus();
+            root.clicked();
+        }
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "Fallout 2 Launcher";
+    icon: @image-url("../assets/icon/vaultboy-nuke.png");
+    preferred-width: 1180px;
+    preferred-height: 820px;
+    min-width: 900px;
+    min-height: 600px;
+    background: Theme.void;
+    default-font-family: Theme.sans;
+    default-font-size: Theme.body;
+
+    // Sidebar
+    in property <string> campaign-badge;
+    in property <string> campaign-name;
+    in property <string> campaign-subtitle;
+    in property <bool> campaign-warn;
+    in property <image> campaign-cover;
+    in property <[SwitchItem]> campaigns;
+    in property <[NavItem]> nav;
+    in property <string> current;
+    in-out property <string> search;
+    in property <string> version;
+    in property <string> update;
+    in property <bool> saved-flash;
+
+    // Settings page (when `current` starts with "settings:"), and the settings shown on the
+    // RPU and Launcher pages.
+    in property <string> page-title;
+    in property <string> page-note;
+    in property <[SettingItem]> page-settings;
+
+    // Launch bar
+    in property <string> launch-label;
+    in property <string> launch-title;
+    in property <string> launch-detail;
+    in property <image> launch-thumb;
+    in property <bool> launch-has-thumb;
+    in property <bool> launch-warn;
+    in property <bool> launch-busy;
+    in property <string> launch-stage;
+
+    // Dialog: kind is "error", "info" or "confirm".
+    in property <bool> dialog-open;
+    in property <string> dialog-kind;
+    in property <string> dialog-title;
+    in property <string> dialog-message;
+    in property <string> dialog-confirm-label;
+    in property <string> dialog-cancel-label;
+    in property <bool> dialog-danger;
+
+    callback navigate(string);
+    callback search-edited(string);
+    callback switch-campaign(string);
+    callback launch();
+    callback dialog-confirm();
+    callback dialog-cancel();
+    callback open-releases();
+    // Up/Down outside a control move focus like Shift+Tab/Tab (Rust re-dispatches the key).
+    callback move-focus(bool);
+
+    public function copy-to-clipboard(text: string) {
+        clipboard-helper.text = text;
+        clipboard-helper.select-all();
+        clipboard-helper.copy();
+    }
+
+    public function focus-launch() {
+        launch-button.focus-me();
+    }
+
+    property <bool> on-settings-page: root.current != "play" && root.current != "campaigns" && root.current != "mods" && root.current != "rpu" && root.current != "launcher";
+
+    changed current => {
+        scroller.content-y = 0;
+    }
+
+    clipboard-helper := TextInput {
+        visible: false;
+        width: 0;
+        height: 0;
+    }
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.DownArrow) {
+                root.move-focus(true);
+                return accept;
+            }
+            if (event.text == Key.UpArrow) {
+                root.move-focus(false);
+                return accept;
+            }
+            if (event.text == Key.F5) {
+                root.launch();
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            HorizontalLayout {
+                vertical-stretch: 1;
+
+                // Sidebar
+                Rectangle {
+                    width: 248px;
+                    background: Theme.panel;
+                    VerticalLayout {
+                        // Campaign header: the top of the cover art behind the switcher.
+                        Rectangle {
+                            height: 150px;
+                            clip: true;
+                            Image {
+                                width: parent.width;
+                                height: parent.height;
+                                source: root.campaign-cover;
+                                // The helmet band of the 600x900 cover art.
+                                source-clip-y: 120;
+                                source-clip-height: 380;
+                                image-fit: cover;
+                                opacity: 0.6;
+                            }
+                            Rectangle {
+                                background: @linear-gradient(180deg, Theme.panel.transparentize(80%) 0%, Theme.panel 100%);
+                            }
+                            switcher := Rectangle {
+                                x: 12px;
+                                y: parent.height - 64px;
+                                width: parent.width - 24px;
+                                height: 34px;
+                                border-radius: Theme.radius-small;
+                                border-width: switcher-focus.has-focus ? 2px : 1px;
+                                border-color: switcher-focus.has-focus ? Theme.accent : Theme.line-strong;
+                                background: switcher-touch.has-hover ? Theme.raised : Theme.void.transparentize(30%);
+                                accessible-role: combobox;
+                                accessible-label: "Campaign: " + root.campaign-name;
+                                HorizontalLayout {
+                                    padding-left: 10px;
+                                    padding-right: 10px;
+                                    spacing: 8px;
+                                    Mono {
+                                        text: "[" + root.campaign-badge + "]";
+                                        color: Theme.accent;
+                                        font-weight: 700;
+                                        vertical-alignment: center;
+                                        horizontal-stretch: 0;
+                                    }
+                                    Mono {
+                                        text: root.campaign-name;
+                                        color: Theme.strong;
+                                        font-weight: 700;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+                                    Mono {
+                                        text: "▾";
+                                        color: Theme.accent;
+                                        vertical-alignment: center;
+                                        horizontal-stretch: 0;
+                                    }
+                                }
+                                switcher-focus := FocusScope {
+                                    key-pressed(event) => {
+                                        if (event.text == Key.Return || event.text == " ") {
+                                            switcher-popup.show();
+                                            return accept;
+                                        }
+                                        reject
+                                    }
+                                }
+                                switcher-touch := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        switcher-focus.focus();
+                                        switcher-popup.show();
+                                    }
+                                }
+                                switcher-popup := PopupWindow {
+                                    x: 0;
+                                    y: parent.height + 2px;
+                                    width: 280px;
+                                    Rectangle {
+                                        background: Theme.raised;
+                                        border-width: 1px;
+                                        border-color: Theme.accent;
+                                        border-radius: Theme.radius-small;
+                                        VerticalLayout {
+                                            padding: 4px;
+                                            for c in root.campaigns: Rectangle {
+                                                height: 32px;
+                                                background: c.current ? Theme.accent-wash : c-touch.has-hover && c.installed ? Theme.hover : transparent;
+                                                opacity: c.installed ? 1 : 0.45;
+                                                HorizontalLayout {
+                                                    padding-left: 8px;
+                                                    padding-right: 8px;
+                                                    spacing: 8px;
+                                                    Mono {
+                                                        text: "[" + c.badge + "]";
+                                                        color: c.accent;
+                                                        font-weight: 700;
+                                                        vertical-alignment: center;
+                                                        horizontal-stretch: 0;
+                                                    }
+                                                    Mono {
+                                                        text: c.name;
+                                                        color: Theme.text;
+                                                        vertical-alignment: center;
+                                                        horizontal-alignment: left;
+                                                        horizontal-stretch: 1;
+                                                    }
+                                                    if !c.installed: Mono {
+                                                        text: "not installed";
+                                                        color: Theme.muted;
+                                                        font-size: 11px;
+                                                        vertical-alignment: center;
+                                                        horizontal-stretch: 0;
+                                                    }
+                                                }
+                                                c-touch := TouchArea {
+                                                    enabled: c.installed && !c.current;
+                                                    mouse-cursor: pointer;
+                                                    clicked => { root.switch-campaign(c.id); }
+                                                }
+                                            }
+                                            Rectangle {
+                                                height: 1px;
+                                                background: Theme.line;
+                                            }
+                                            Rectangle {
+                                                height: 32px;
+                                                background: manage-touch.has-hover ? Theme.hover : transparent;
+                                                Mono {
+                                                    x: 8px;
+                                                    text: "Install or manage campaigns…";
+                                                    color: Theme.accent;
+                                                    vertical-alignment: center;
+                                                }
+                                                manage-touch := TouchArea {
+                                                    mouse-cursor: pointer;
+                                                    clicked => { root.navigate("campaigns"); }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            Text {
+                                x: 14px;
+                                y: parent.height - 24px;
+                                width: parent.width - 28px;
+                                text: root.campaign-subtitle;
+                                font-family: Theme.sans;
+                                font-size: Theme.small;
+                                color: root.campaign-warn ? Theme.warning : Theme.muted;
+                                overflow: elide;
+                            }
+                        }
+
+                        VerticalLayout {
+                            padding: 12px;
+                            padding-top: 4px;
+                            spacing: 2px;
+                            vertical-stretch: 1;
+                            search-field := TextField {
+                                text <=> root.search;
+                                placeholder: "> search settings";
+                                mono: true;
+                                label: "Search settings";
+                                edited(text) => { root.search-edited(text); }
+                            }
+                            Rectangle { height: 8px; }
+                            Flickable {
+                                vertical-stretch: 1;
+                                content-height: nav-list.preferred-height;
+                                nav-list := VerticalLayout {
+                                    width: parent.width;
+                                    alignment: start;
+                                    spacing: 2px;
+                                    for item in root.nav: VerticalLayout {
+                                        spacing: 2px;
+                                        if item.header != "": VerticalLayout {
+                                            padding-top: 12px;
+                                            padding-bottom: 4px;
+                                            padding-left: 14px;
+                                            Mono {
+                                                text: item.header;
+                                                color: Theme.faint;
+                                                font-size: 11px;
+                                                font-weight: 700;
+                                            }
+                                        }
+                                        NavButton {
+                                            item: item;
+                                            current: item.key == root.current;
+                                            searching: root.search != "";
+                                            clicked => { root.navigate(item.key); }
+                                        }
+                                    }
+                                }
+                            }
+                            HorizontalLayout {
+                                padding-top: 8px;
+                                padding-left: 4px;
+                                spacing: 8px;
+                                if root.update == "": Mono {
+                                    text: "v" + root.version;
+                                    color: Theme.faint;
+                                    font-size: 11px;
+                                    vertical-alignment: center;
+                                }
+                                if root.update != "": Button {
+                                    text: "↑ Update " + root.update;
+                                    kind: "primary";
+                                    compact: true;
+                                    accessible-description: "Open the launcher's releases page";
+                                    clicked => { root.open-releases(); }
+                                }
+                                Rectangle { horizontal-stretch: 1; }
+                                Mono {
+                                    text: "✓ saved";
+                                    color: Theme.success;
+                                    font-size: 11px;
+                                    vertical-alignment: center;
+                                    opacity: root.saved-flash ? 1 : 0;
+                                    animate opacity { duration: 250ms; }
+                                }
+                            }
+                        }
+                    }
+                }
+                // The accent rule between the sidebar and the page.
+                Rectangle {
+                    width: 2px;
+                    background: Theme.accent;
+                }
+
+                // Page
+                scroller := Scroller {
+                    horizontal-stretch: 1;
+                    if root.current == "play": PlayPage { }
+                    if root.current == "campaigns": CampaignsPage { }
+                    if root.current == "mods": ModsPage { }
+                    if root.current == "rpu": RpuPage {
+                        settings: root.page-settings;
+                    }
+                    if root.current == "launcher": LauncherPage {
+                        settings: root.page-settings;
+                    }
+                    if root.on-settings-page: VerticalLayout {
+                        spacing: 18px;
+                        PageHeader {
+                            title: root.page-title;
+                        }
+                        if root.page-note != "": Muted {
+                            text: root.page-note;
+                        }
+                        SettingsList {
+                            items: root.page-settings;
+                        }
+                    }
+                }
+            }
+
+            // Launch bar
+            Rectangle {
+                height: 84px;
+                background: Theme.panel;
+                Rectangle {
+                    y: 0;
+                    height: 1px;
+                    background: Theme.line;
+                }
+                HorizontalLayout {
+                    padding-left: 20px;
+                    padding-right: 20px;
+                    padding-top: 15px;
+                    padding-bottom: 15px;
+                    spacing: 14px;
+                    if root.launch-has-thumb: Rectangle {
+                        width: 94px;
+                        border-radius: Theme.radius-small;
+                        border-width: 1px;
+                        border-color: Theme.line-strong;
+                        clip: true;
+                        Image {
+                            width: parent.width;
+                            height: parent.height;
+                            source: root.launch-thumb;
+                            image-fit: cover;
+                            image-rendering: pixelated;
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 3px;
+                        Text {
+                            text: root.launch-title;
+                            font-family: Theme.mono;
+                            font-weight: 700;
+                            font-size: 14px;
+                            color: root.launch-warn ? Theme.warning : Theme.strong;
+                            overflow: elide;
+                        }
+                        if !root.launch-busy: Text {
+                            text: root.launch-detail;
+                            font-family: Theme.sans;
+                            font-size: Theme.small;
+                            color: Theme.muted;
+                            overflow: elide;
+                        }
+                        if root.launch-busy: Spinner {
+                            stage: root.launch-stage;
+                        }
+                    }
+                    launch-button := Button {
+                        width: 300px;
+                        large: true;
+                        text: root.launch-label;
+                        kind: "primary";
+                        enabled: !root.launch-busy;
+                        horizontal-stretch: 0;
+                        accessible-description: root.launch-title;
+                        clicked => { root.launch(); }
+                    }
+                }
+            }
+        }
+    }
+
+    // Modal dialog
+    if root.dialog-open: Rectangle {
+        background: #000000b8;
+        dialog-keys := FocusScope {
+            key-pressed(event) => {
+                if (event.text == Key.Escape) {
+                    root.dialog-cancel();
+                    return accept;
+                }
+                // Focus stays inside the dialog: arrows and Tab only move between its buttons.
+                if (event.text == Key.LeftArrow || event.text == Key.UpArrow || event.text == Key.Backtab) {
+                    if (root.dialog-kind == "confirm") {
+                        cancel-button.focus-me();
+                    }
+                    return accept;
+                }
+                if (event.text == Key.RightArrow || event.text == Key.DownArrow || event.text == Key.Tab) {
+                    confirm-button.focus-me();
+                    return accept;
+                }
+                accept
+            }
+            Rectangle {
+                width: min(520px, root.width - 80px);
+                height: dialog-body.preferred-height;
+                background: Theme.panel;
+                border-width: 1px;
+                border-color: root.dialog-kind == "error" || root.dialog-danger ? Theme.danger : Theme.accent;
+                border-radius: Theme.radius;
+                dialog-body := VerticalLayout {
+                    padding: 22px;
+                    spacing: 14px;
+                    Text {
+                        text: root.dialog-title;
+                        font-family: Theme.mono;
+                        font-weight: 700;
+                        font-size: 16px;
+                        color: root.dialog-kind == "error" || root.dialog-danger ? Theme.danger : root.dialog-kind == "info" ? Theme.success : Theme.strong;
+                        wrap: word-wrap;
+                    }
+                    Body {
+                        text: root.dialog-message;
+                    }
+                    init => {
+                        if (root.dialog-kind == "confirm") {
+                            cancel-button.focus-me();
+                        } else {
+                            confirm-button.focus-me();
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: end;
+                        cancel-button := Button {
+                            text: root.dialog-cancel-label;
+                            visible: root.dialog-kind == "confirm";
+                            enabled: root.dialog-kind == "confirm";
+                            clicked => { root.dialog-cancel(); }
+                        }
+                        confirm-button := Button {
+                            text: root.dialog-kind == "confirm" ? root.dialog-confirm-label : "OK";
+                            kind: root.dialog-danger ? "danger" : "primary";
+                            clicked => { root.dialog-confirm(); }
+                        }
+                    }
+                }
+            }
+        }
+        TouchArea { }
+    }
+
+    init => {
+        launch-button.focus-me();
+    }
+}

@@ -1,22 +1,23 @@
-//! The Mods page: enable/disable/reorder installed mods, and download/update/delete catalog
-//! mods, all in one list. See `backend::mod_catalog` for the install/update/delete logic;
-//! this just drives it. Ported from `gui/mods_page.py`, minus drag-and-drop reordering -
-//! "Move up"/"Move down" buttons do the same job without egui-specific drag plumbing.
+//! The Mods page: turn installed mods on and off and set their load order, and download,
+//! update or delete catalog mods (`backend::mod_catalog`). Installed mods and downloadable
+//! ones are separate lists, so the load order only ever shows what's actually installed.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
-use eframe::egui;
+use slint::ComponentHandle;
 
 use crate::backend::mod_catalog::{
     CatalogEntry, check_for_update, delete_flat_entry_files, delete_mod_files, install_catalog_entry,
     load_catalog_state, save_catalog_state,
 };
 use crate::backend::paths::SharedPaths;
-use crate::gui::app::{App, ConfirmAction, PendingConfirm};
+use crate::gui::app::{App, ConfirmAction, with_app};
 use crate::gui::jobs::JobOutcome;
-use crate::gui::open::open_path;
-use crate::gui::theme;
-use crate::gui::widgets::card;
+use crate::gui::models::sync;
+use crate::gui::open::{open, open_path};
+use crate::gui::{AppWindow, ModItem, ModsApi};
 
 #[derive(Clone)]
 pub(crate) struct ModRow {
@@ -38,7 +39,6 @@ pub struct ModsPage {
     // this crate, same as `app.rs` already has to `App`'s own fields.
     pub(crate) rows: Vec<ModRow>,
     initial: Vec<(String, bool)>,
-    hide_missing: bool,
     pending_updates: HashMap<String, String>,
     busy: HashSet<String>,
     checked_for_updates: bool,
@@ -54,9 +54,6 @@ impl ModsPage {
         let mut page = ModsPage {
             rows: Vec::new(),
             initial: Vec::new(),
-            // Off by default: with nothing installed yet, hiding the catalog too left the whole
-            // page blank with no indication a "Show not installed" checkbox exists at all.
-            hide_missing: false,
             pending_updates: HashMap::new(),
             busy: HashSet::new(),
             checked_for_updates: false,
@@ -204,45 +201,128 @@ fn encode_latin1(s: &str) -> Vec<u8> {
     s.chars().map(|c| c as u8).collect()
 }
 
-/// Which way a reorder button moves a mod in the load order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Move {
-    Up,
-    Down,
+/// Rows RPU owns (its core, extras and bundled companions): they're managed on the
+/// Restoration Project page, never here (`GLOSSARY.md`).
+fn rpu_owned(app: &App) -> HashSet<String> {
+    if app.campaign.id == "ce" { crate::backend::rpu_install::owned_file_names(&app.paths) } else { HashSet::new() }
 }
 
-impl Move {
-    /// The index `index` swaps with in a list of `len` rows, if that's still inside the list.
-    fn target(self, index: usize, len: usize) -> Option<usize> {
-        match self {
-            Move::Up => index.checked_sub(1),
-            Move::Down => Some(index + 1).filter(|&j| j < len),
-        }
+/// Whether row `i` can be reordered on this page.
+fn reorderable(app: &App, owned: &HashSet<String>, i: usize) -> bool {
+    app.mods.rows.get(i).is_some_and(|r| r.installed && r.orderable && !owned.contains(&r.dat.to_lowercase()))
+}
+
+/// The nearest reorderable row before (`direction` < 0) or after row `i`.
+fn neighbor(app: &App, owned: &HashSet<String>, i: usize, direction: i32) -> Option<usize> {
+    if direction < 0 {
+        (0..i).rev().find(|&j| reorderable(app, owned, j))
+    } else {
+        (i + 1..app.mods.rows.len()).find(|&j| reorderable(app, owned, j))
     }
 }
 
-/// Draws the Mods page and handles its buttons. Takes the whole `App` (rather than just the
-/// `ModsPage`) because downloading/deleting a mod spawns a background job and can trigger a
-/// full page reload - both live on `App`.
-pub fn show(app: &mut App, ui: &mut egui::Ui) {
-    ui.label(theme::bold("Mods").size(17.0).color(theme::STRONG_TEXT));
-    ui.label(
-        egui::RichText::new(
-            "Tick to enable, use Move up/down to reorder. Mods lower in the list override the ones \
-             above. Mods fallout2-ce explicitly supports that you don't have yet are listed too, with \
-             a Download button.",
-        )
-        .color(theme::MUTED),
-    );
-    ui.add_space(10.0);
-
+pub fn refresh(app: &mut App, window: &AppWindow) {
     if !app.mods.checked_for_updates {
         app.mods.checked_for_updates = true;
         spawn_update_checks(app);
     }
-    ui.horizontal(|ui| toolbar(app, ui));
-    ui.add_space(8.0);
-    card(ui, "Load order", |ui| load_order(app, ui));
+    let owned = rpu_owned(app);
+    let mut installed = Vec::new();
+    let mut available = Vec::new();
+    let mut number = 0;
+    for (i, row) in app.mods.rows.iter().enumerate() {
+        if owned.contains(&row.dat.to_lowercase()) {
+            continue;
+        }
+        let in_order = row.installed && row.orderable;
+        if in_order {
+            number += 1;
+        }
+        let busy = app.mods.busy.contains(&row.dat.to_lowercase());
+        let stage = row.entry.as_ref().and_then(|e| app.job_stages.get(&e.id)).cloned();
+        let item = ModItem {
+            row: i32::try_from(i).unwrap_or(-1),
+            number: if in_order { number } else { 0 },
+            name: row.entry.as_ref().map_or_else(|| row.dat.clone(), |e| e.name.clone()).into(),
+            subtitle: row.subtitle.clone().into(),
+            enabled: row.enabled || !row.orderable,
+            orderable: row.orderable,
+            can_up: in_order && neighbor(app, &owned, i, -1).is_some(),
+            can_down: in_order && neighbor(app, &owned, i, 1).is_some(),
+            busy,
+            stage: stage.unwrap_or_else(|| "Working\u{2026}".to_string()).into(),
+            update: row
+                .entry
+                .as_ref()
+                .filter(|_| row.installed)
+                .and_then(|e| app.mods.pending_updates.get(&e.id))
+                .cloned()
+                .unwrap_or_default()
+                .into(),
+            has_source: row.entry.is_some(),
+        };
+        if row.installed { installed.push(item) } else { available.push(item) }
+    }
+    sync(&app.models.mods_installed, installed);
+    sync(&app.models.mods_available, available);
+    let hint = if app.mod_catalog.iter().any(|e| e.offered_for(app.campaign.id)) {
+        "No mods installed yet. Download one below, or put .dat files in the mods folder."
+    } else {
+        "No mods installed for this campaign yet. Put .dat files in the mods folder to add them."
+    };
+    window.global::<ModsApi>().set_empty_hint(hint.into());
+}
+
+pub fn wire(app: &Rc<RefCell<App>>, window: &AppWindow) {
+    let api = window.global::<ModsApi>();
+    let a = app.clone();
+    api.on_toggle(move |row, on| {
+        with_app(&a, move |app| {
+            if let Some(r) = usize::try_from(row).ok().and_then(|i| app.mods.rows.get_mut(i)) {
+                r.enabled = on;
+            }
+        });
+    });
+    let a = app.clone();
+    api.on_move(move |row, direction| {
+        with_app(&a, move |app| {
+            let Ok(i) = usize::try_from(row) else { return };
+            let owned = rpu_owned(app);
+            if let Some(j) = neighbor(app, &owned, i, direction) {
+                app.mods.rows.swap(i, j);
+            }
+        });
+    });
+    let a = app.clone();
+    api.on_download(move |row| {
+        with_app(&a, move |app| {
+            if let Some(entry) = row_at(app, row).and_then(|r| r.entry) {
+                start_download(app, &entry);
+            }
+        });
+    });
+    let a = app.clone();
+    api.on_delete(move |row| {
+        with_app(&a, move |app| {
+            if let Some(r) = row_at(app, row) {
+                app.confirm_delete_mod(r);
+            }
+        });
+    });
+    let a = app.clone();
+    api.on_source(move |row| {
+        with_app(&a, move |app| {
+            if let Some(entry) = row_at(app, row).and_then(|r| r.entry) {
+                open(&entry.homepage);
+            }
+        });
+    });
+    let a = app.clone();
+    api.on_open_folder(move || with_app(&a, |app| open_path(&app.paths.ci_path("mods", None))));
+}
+
+fn row_at(app: &App, row: i32) -> Option<ModRow> {
+    usize::try_from(row).ok().and_then(|i| app.mods.rows.get(i)).cloned()
 }
 
 /// Ask each installed mod's GitHub releases whether a newer version is out, in the background.
@@ -258,135 +338,6 @@ fn spawn_update_checks(app: &mut App) {
     }
 }
 
-fn toolbar(app: &mut App, ui: &mut egui::Ui) {
-    let can_move = app.mods.rows.iter().any(|r| r.installed && r.orderable);
-    ui.add_enabled_ui(can_move, |ui| {
-        if ui.button("Move up").clicked() {
-            move_first_orderable_row(app, Move::Up);
-        }
-        if ui.button("Move down").clicked() {
-            move_first_orderable_row(app, Move::Down);
-        }
-    });
-    let mut show_missing = !app.mods.hide_missing;
-    if ui.checkbox(&mut show_missing, "Show not installed").changed() {
-        app.mods.hide_missing = !show_missing;
-    }
-    if ui.button("Open mods folder").clicked() {
-        open_path(&app.paths.ci_path("mods", None));
-    }
-}
-
-fn load_order(app: &mut App, ui: &mut egui::Ui) {
-    // RPU's own core, optional extras and bundled companions never show here - they're
-    // managed entirely from RPU's own page (see `GLOSSARY.md`'s RPU entry and
-    // `pages::rpu::show`), even though their toggle state lives in these same `rows`.
-    let rpu_owned = if app.campaign.id == "ce" {
-        crate::backend::rpu_install::owned_file_names(&app.paths)
-    } else {
-        HashSet::new()
-    };
-
-    let rows = app.mods.rows.clone();
-    let mut move_requested = None;
-    let mut shown = 0usize;
-    for (i, row) in rows.iter().enumerate() {
-        if rpu_owned.contains(&row.dat.to_lowercase()) || (!row.installed && app.mods.hide_missing) {
-            continue;
-        }
-        if shown > 0 {
-            ui.separator();
-        }
-        shown += 1;
-        if let Some(direction) = ui.horizontal(|ui| mod_row(app, ui, i, row, rows.len())).inner {
-            move_requested = Some((i, direction));
-        }
-    }
-    if let Some((i, direction)) = move_requested
-        && let Some(j) = direction.target(i, app.mods.rows.len())
-    {
-        app.mods.rows.swap(i, j);
-    }
-    if shown == 0 {
-        ui.label(egui::RichText::new(empty_list_hint(app)).color(theme::MUTED));
-    }
-}
-
-/// One load-order row: its toggle, name, and action buttons. Returns a reorder request if one
-/// of its arrow buttons was clicked (applied by the caller, after the loop over `rows`).
-fn mod_row(app: &mut App, ui: &mut egui::Ui, i: usize, row: &ModRow, row_count: usize) -> Option<Move> {
-    let orderable = row.installed && row.orderable;
-    if orderable {
-        let mut enabled = row.enabled;
-        if ui.checkbox(&mut enabled, "").changed() {
-            app.mods.rows[i].enabled = enabled;
-        }
-    } else {
-        ui.add_space(22.0);
-    }
-    ui.vertical(|ui| {
-        let title = row.entry.as_ref().map_or_else(|| row.dat.clone(), |e| e.name.clone());
-        let name_label = ui.label(theme::bold(&title).color(theme::STRONG_TEXT));
-        if !row.subtitle.is_empty() {
-            name_label.on_hover_text(&row.subtitle);
-            ui.label(egui::RichText::new(&row.subtitle).color(theme::MUTED).small());
-        }
-    });
-    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        if app.mods.busy.contains(&row.dat.to_lowercase()) {
-            let stage = row.entry.as_ref().and_then(|e| app.job_stages.get(&e.id)).map(String::as_str);
-            crate::gui::widgets::busy_status(ui, stage);
-            return None;
-        }
-        if row.installed && ui.button("Delete").clicked() {
-            app.confirm_delete_mod(row.clone());
-        }
-        if let Some(entry) = &row.entry {
-            if row.installed {
-                if let Some(version) = app.mods.pending_updates.get(&entry.id).cloned()
-                    && ui.button(format!("Update ({version})")).clicked()
-                {
-                    start_download(app, entry);
-                }
-            } else if ui.button("Download").clicked() {
-                start_download(app, entry);
-            }
-            if ui.button("Open source").clicked() {
-                crate::gui::open::open(&entry.homepage);
-            }
-        }
-        let mut requested = None;
-        if orderable && i > 0 && ui.small_button("\u{25b2}").clicked() {
-            requested = Some(Move::Up);
-        }
-        if orderable && i + 1 < row_count && ui.small_button("\u{25bc}").clicked() {
-            requested = Some(Move::Down);
-        }
-        requested
-    })
-    .inner
-}
-
-fn empty_list_hint(app: &App) -> &'static str {
-    if app.mods.hide_missing {
-        "Nothing installed, and \u{201c}Show not installed\u{201d} is off above - turn it on to browse what's available."
-    } else if app.mod_catalog.iter().any(|e| e.offered_for(app.campaign.id)) {
-        "No mods installed or available to download yet."
-    } else {
-        "No mods installed for this campaign yet. Drop files in mods/ or use \u{201c}Open mods folder\u{201d} above."
-    }
-}
-
-/// The "Move up/down" toolbar buttons act on the first installed row for simplicity; the
-/// per-row arrow buttons (drawn in `mod_row`) are the precise way to reorder a specific mod.
-fn move_first_orderable_row(app: &mut App, direction: Move) {
-    if let Some(i) = app.mods.rows.iter().position(|r| r.installed && r.orderable)
-        && let Some(j) = direction.target(i, app.mods.rows.len())
-    {
-        app.mods.rows.swap(i, j);
-    }
-}
-
 fn start_download(app: &mut App, entry: &CatalogEntry) {
     app.mods.busy.insert(entry.dat[0].to_lowercase());
     app.job_stages.insert(entry.id.clone(), "Downloading\u{2026}".to_string());
@@ -399,54 +350,56 @@ fn start_download(app: &mut App, entry: &CatalogEntry) {
     });
 }
 
+pub(crate) fn on_update_check_done(app: &mut App, entry_id: String, version: Option<String>) {
+    if let Some(v) = version {
+        app.mods.pending_updates.insert(entry_id, v);
+    }
+}
+
+pub(crate) fn on_install_done(app: &mut App, entry_id: &str, result: Result<(), String>) {
+    if let Some(entry) = app.mod_catalog.iter().find(|e| e.id == entry_id) {
+        app.mods.busy.remove(&entry.dat[0].to_lowercase());
+    }
+    app.job_stages.remove(entry_id);
+    match result {
+        Ok(()) => {
+            app.mods.pending_updates.remove(entry_id);
+            app.needs_reload = true;
+        }
+        Err(e) => app.show_error("Download failed", &crate::gui::errors::friendly(&e)),
+    }
+}
+
 impl App {
-    pub(crate) fn handle_mod_update_check(&mut self, entry_id: String, version: Option<String>) {
-        if let Some(v) = version {
-            self.mods.pending_updates.insert(entry_id, v);
-        }
-    }
-
-    pub(crate) fn handle_mod_install(&mut self, entry_id: &str, result: Result<(), String>) {
-        if let Some(entry) = self.mod_catalog.iter().find(|e| e.id == entry_id) {
-            self.mods.busy.remove(&entry.dat[0].to_lowercase());
-        }
-        self.job_stages.remove(entry_id);
-        match result {
-            Ok(()) => {
-                self.mods.pending_updates.remove(entry_id);
-                self.needs_reload = true;
-            }
-            Err(e) => self.error_dialog = Some(("Download failed".to_string(), crate::gui::errors::friendly(&e))),
-        }
-    }
-
     fn confirm_delete_mod(&mut self, row: ModRow) {
         let extract_to = row.entry.as_ref().and_then(|e| e.extract_to.clone());
+        let title = row.entry.as_ref().map_or_else(|| row.dat.clone(), |e| e.name.clone());
         let message = if let Some(dir) = &extract_to {
-            // A flat entry's `dat` can be dozens of filenames (HQ music's 31 tracks) - too
-            // many to list - so name the entry and target folder instead of every file.
-            let title = row.entry.as_ref().map_or_else(|| row.dat.clone(), |e| e.name.clone());
-            format!("Remove {title} from {dir}/? Files it replaced will be restored if a backup of them was kept.")
+            // A flat entry's `dat` can be dozens of filenames (HQ music's 31 tracks), too
+            // many to list, so name the entry and its folder instead.
+            format!("{title} will be removed from {dir}/. Files it replaced are restored if a backup of them was kept.")
         } else {
             let extra: Vec<String> = row.entry.as_ref().and_then(|e| e.ini.clone()).into_iter().collect();
             let listed = std::iter::once(row.dat.clone()).chain(extra.iter().cloned()).collect::<Vec<_>>().join(", ");
-            format!("Remove {listed} from mods/? This can't be undone.")
+            format!("{listed} will be removed from mods/. This can't be undone.")
         };
         let extra: Vec<String> = match (&extract_to, &row.entry) {
             (Some(_), Some(entry)) => entry.dat.iter().skip(1).cloned().collect(),
             (None, Some(entry)) => entry.ini.clone().into_iter().collect(),
             _ => Vec::new(),
         };
-        self.pending_confirm = Some(PendingConfirm {
-            title: "Delete mod".to_string(),
-            message,
-            action: ConfirmAction::DeleteMod { dat: row.dat, extra, catalog_id: row.entry.map(|e| e.id), extract_to },
-        });
+        self.confirm(
+            &format!("Delete {title}?"),
+            &message,
+            "Delete mod",
+            true,
+            ConfirmAction::DeleteMod { dat: row.dat, extra, catalog_id: row.entry.map(|e| e.id), extract_to },
+        );
     }
 }
 
 /// Carries out a mod deletion the player already confirmed via the `ConfirmAction::DeleteMod`
-/// modal (see `app.rs`'s confirm-dialog handling).
+/// dialog.
 pub(crate) fn delete_mod_now(
     app: &mut App,
     dat: &str,
