@@ -1104,7 +1104,7 @@ dependencies = [
 
 [[package]]
 name = "f2launcher"
-version = "2026.12.6"
+version = "2026.12.6-2"
 dependencies = [
  "eframe",
  "egui",
